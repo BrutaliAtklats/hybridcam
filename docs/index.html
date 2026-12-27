@@ -8,7 +8,7 @@
   <meta name="keywords" content="CNC software, free CAM software, woodworking CNC, V-carve inlay calculator, plywood nesting dogbones, 3D relief carving, GRBL sender, offline CAD CAM, G-code generator, Shapeoko, Onefinity, 3018 CNC, Windows 7 32-bit CNC" />
   <meta property="og:title" content="HybridCAM — Offline Parametric CAD, Woodworking Suite &amp; CNC Control" />
   <meta property="og:description" content="All-in-one offline desktop CAD/CAM app: Fusion-style 2D/3D CAD, Plywood &amp; Flat-Pack Nesting, V-Carve Inlay Studio, Woodworking Wizards, 3D Reliefs, 15 toolpath strategies &amp; native GRBL USB control." />
-  <meta property="og:image" content="https://brutaliatklats.github.io/hybridcam/images/hybridcam-banner.svg" />
+  <meta property="og:image" content="https://brutaliatklats.github.io/hybridcam/images/screen-plywood-studio.png" />
   <meta property="og:url" content="https://brutaliatklats.github.io/hybridcam/" />
   <meta property="og:type" content="website" />
   <meta name="twitter:card" content="summary_large_image" />
@@ -71,6 +71,15 @@
     .nav-links { display: flex; gap: 20px; align-items: center; font-size: 0.92rem; }
     .nav-links a { color: var(--muted); font-weight: 600; }
     .nav-links a:hover { color: #fff; }
+    .shot-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 18px; }
+    .shot-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    .shot-card img { width: 100%; display: block; height: auto; }
+    .shot-cap { padding: 12px 16px; font-size: 0.9rem; color: #cbd5e1; font-weight: 600; border-top: 1px solid var(--border); }
     .hero { padding: 54px 0 36px; text-align: center; }
     .pill {
       display: inline-block;
@@ -182,6 +191,31 @@
         </div>
         <div class="banner-wrap">
           <img src="images/hybridcam-banner.svg" alt="HybridCAM — Parametric CAD, Woodworking Suite, 3D Relief and Direct GRBL CNC" />
+        </div>
+      </div>
+    </section>
+
+    <section id="screenshots">
+      <div class="container">
+        <h2>Inside HybridCAM</h2>
+        <p class="section-sub">Real desktop captures of the Woodworking Suite, V-Carve Inlay cross-section engine, and Smart CNC Job Setup.</p>
+        <div class="shot-grid">
+          <div class="shot-card">
+            <img src="images/screen-plywood-studio.png" alt="HybridCAM Plywood &amp; Flat-Pack Studio with auto dogbones and sheet nesting" loading="lazy" />
+            <div class="shot-cap">Plywood &amp; Flat-Pack Studio — Finger-Joint Box with Auto Dogbones &amp; Sheet Nesting</div>
+          </div>
+          <div class="shot-card">
+            <img src="images/screen-inlay-studio.png" alt="HybridCAM V-Carve Inlay Studio with live glue-gap cross-section" loading="lazy" />
+            <div class="shot-cap">Inlay Studio — Live Tapered V-Carve Cross-Section, Glue-Gap Math &amp; Auto-Mirrored Plugs</div>
+          </div>
+          <div class="shot-card">
+            <img src="images/screen-wizards-spoilboard.png" alt="HybridCAM Woodworking Wizards Spoilboard Flattening and 20mm MFT Bench Dog Grid" loading="lazy" />
+            <div class="shot-cap">Woodworking Wizards — Spoilboard Surfacing &amp; 20 mm MFT Bench-Dog Grid Generator</div>
+          </div>
+          <div class="shot-card">
+            <img src="images/screen-job-setup.jpg" alt="HybridCAM New CNC Job Setup with 5-Dot XY Datum and Material Auto-Feeds" loading="lazy" />
+            <div class="shot-cap">Smart CNC Job Setup — Metric/Inch, 5-Dot XY Datum &amp; Material-Matched Feeds &amp; Speeds</div>
+          </div>
         </div>
       </div>
     </section>

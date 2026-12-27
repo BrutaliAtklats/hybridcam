@@ -473,32 +473,63 @@ export const InlayStudioPage: React.FC<InlayStudioPageProps> = ({
                 );
               })}
 
-              {/* Artwork Polylines (flip Y for SVG, flip X when viewing Male Plug!) */}
-              <g
-                transform={
-                  previewTab === "male"
-                    ? `translate(${artPreview.cx * 2}, ${artPreview.cy * 2}) scale(-1, -1)`
-                    : `translate(0, ${artPreview.cy * 2}) scale(1, -1)`
-                }
-              >
-                {artPreview.polys.map((poly, idx) => {
-                  const d = poly.map(([px, py], pi) => `${pi === 0 ? "M" : "L"}${px} ${py}`).join(" ");
-                  const isClosed =
-                    poly.length >= 4 &&
-                    Math.hypot(poly[0][0] - poly[poly.length - 1][0], poly[0][1] - poly[poly.length - 1][1]) < 1.0;
-                  return (
-                    <path
-                      key={idx}
-                      d={d}
-                      fill={isClosed ? (previewTab === "assembled" ? plugWood.fillHex : "rgba(56,189,248,0.22)") : "none"}
-                      stroke={previewTab === "assembled" ? plugWood.fillHex : "#38bdf8"}
-                      strokeWidth={isClosed ? 0.9 : 2.2}
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  );
-                })}
-              </g>
+              {/* Artwork Polylines + Crisp Text Preview (flip Y for SVG, flip X when viewing Male Plug!) */}
+              {artwork.some((a) => a.kind === "text") ? (
+                <g
+                  transform={
+                    previewTab === "male"
+                      ? `translate(${artPreview.cx * 2}, 0) scale(-1, 1)`
+                      : undefined
+                  }
+                >
+                  {artwork.map((a) =>
+                    a.kind === "text" ? (
+                      <text
+                        key={a.id}
+                        x={a.xMm}
+                        y={-a.yMm}
+                        fill={previewTab === "assembled" ? plugWood.fillHex : "rgba(56,189,248,0.28)"}
+                        stroke={previewTab === "assembled" ? plugWood.grainHex : "#38bdf8"}
+                        strokeWidth={0.8}
+                        fontSize={Math.max(10, a.heightMm * 0.92)}
+                        fontWeight={900}
+                        fontFamily="Georgia, 'Times New Roman', serif"
+                        letterSpacing="1.5"
+                        textAnchor="middle"
+                        dominantBaseline="central"
+                      >
+                        {a.text || cfg.inlayText}
+                      </text>
+                    ) : null
+                  )}
+                </g>
+              ) : (
+                <g
+                  transform={
+                    previewTab === "male"
+                      ? `translate(${artPreview.cx * 2}, ${artPreview.cy * 2}) scale(-1, -1)`
+                      : `translate(0, ${artPreview.cy * 2}) scale(1, -1)`
+                  }
+                >
+                  {artPreview.polys.map((poly, idx) => {
+                    const d = poly.map(([px, py], pi) => `${pi === 0 ? "M" : "L"}${px} ${py}`).join(" ");
+                    const isClosed =
+                      poly.length >= 4 &&
+                      Math.hypot(poly[0][0] - poly[poly.length - 1][0], poly[0][1] - poly[poly.length - 1][1]) < 1.0;
+                    return (
+                      <path
+                        key={idx}
+                        d={d}
+                        fill={isClosed ? (previewTab === "assembled" ? plugWood.fillHex : "rgba(56,189,248,0.22)") : "none"}
+                        stroke={previewTab === "assembled" ? plugWood.fillHex : "#38bdf8"}
+                        strokeWidth={isClosed ? 0.9 : 2.2}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    );
+                  })}
+                </g>
+              )}
             </svg>
           </div>
         </div>

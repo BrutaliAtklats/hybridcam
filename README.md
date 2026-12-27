@@ -29,6 +29,18 @@ Download the latest portable zip from **[GitHub Releases](https://github.com/Bru
 
 ---
 
+## Screenshots
+
+| Plywood & Flat-Pack Studio (Auto Dogbones + Nesting) | V-Carve Inlay Studio (Live Cross-Section & Glue-Gap Math) |
+|---|---|
+| ![Plywood & Flat-Pack Studio](docs/images/screen-plywood-studio.png) | ![Inlay Studio](docs/images/screen-inlay-studio.png) |
+
+| Woodworking Wizards (Spoilboard & 20 mm MFT Grid) | Smart Job Setup (5-Dot XY Datum & Auto Feeds/Speeds) |
+|---|---|
+| ![Woodworking Wizards](docs/images/screen-wizards-spoilboard.png) | ![New CNC Job Setup](docs/images/screen-job-setup.jpg) |
+
+---
+
 ## Why HybridCAM? (Honest Comparison)
 
 Most CNC woodworkers and makers have to juggle 3–4 separate programs (CAD + Inlay calculator + Box/Nesting generator + Relief tool + G-code sender) or pay hundreds per year. **HybridCAM puts the entire workflow into one fast, 100% offline native Rust + WebGL desktop app:**

@@ -5575,7 +5575,7 @@ export default function App() {
         </div>
       </header>
 
-      <div style={{ display: "grid", gridTemplateColumns: step === "woodworking" ? "0px 0px 1fr" : `${sidebarWidth}px 6px 1fr`, flex: 1, minHeight: 0 }}>
+      <div style={{ display: "grid", gridTemplateColumns: step === "woodworking" ? "1fr" : `${sidebarWidth}px 6px 1fr`, flex: 1, minHeight: 0 }}>
         <aside
           ref={sidebarRef}
           style={{

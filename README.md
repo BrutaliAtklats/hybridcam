@@ -81,23 +81,26 @@ Most CNC woodworkers and makers have to juggle 3–4 separate programs (CAD + In
 
 ## Key Features
 
-### 1. Woodworking Suite (Plywood, Inlays & Shop Wizards)
-- **Plywood & Flat-Pack Studio**:
-  - **7 Parametric Builders**: **Finger-Joint Box** (lid & dividers), **Cabinet Carcass** (stopped dados, rear rabbet, toe-kick & **32 mm shelf-pin drill arrays**), **Slotted Flat-Pack Furniture** (Cross Stool, Laptop Stand, Desk Organizer), **3D Waffle Slicer**, **90° V-Groove Mitre-Fold Box**, **Kerf Bending / Living Hinge** (straight, wave, honeycomb + grain-direction safety warning), and **5-Slot Joint Fit Tolerance Comb**.
-  - **Automatic Dogbone & T-Bone Corner Reliefs**, caliper-measured sheet thickness & fit tolerance, grain-direction indicator, **Multi-Sheet 2D Nesting** (grain-lock & utilization `%`), live **Flat Cut-Sheet ↔ 3D Assembled** toggle, and 1-click **Send Sheet to Toolpaths** (auto-ordered Drilling → Dados → V-Fold/Labels → Inside → Outside with Tabs).
+### 1. Complete 6-Tab Woodworking Suite (Plywood, Cut-List & Lumber, Templates & Jigs, Inlays, Wizards & Feeds)
+- **Plywood & Cabinets Studio (11 Real 3D Extruded Builders)**:
+  - **Finger-Joint Box** (interlocking tabs, lid & dividers), **Cabinet Carcass** (stopped dados, rear rabbet, toe-kick & **32 mm shelf-pin drill arrays**), **Drawer Box** (rabbeted or finger-jointed, bottom groove dado, **Blum Tandem/Movento undermount rear slide notches** & pull holes), **Shaker Door & 35 mm Euro Hinges** (stepped panel pocket + back-side 35 mm concealed cup hinges & pilots), **French Cleat Wall & Tool Racks** (drill holster, clamp rack, shop shelf), **Tambour Roll-Top Door** (linked slats + **90° curved side-panel track grooves**), **Slotted Flat-Pack Furniture** (Cross Stool, Laptop Stand, Desk Organizer), **3D Waffle Slicer**, **90° V-Groove Mitre-Fold Box** (animated 3D unfold), **Kerf Bending / Living Hinge** (**Back-Side V-Groove Kerf Bit `15°–90°`**, **Back-Side Flat Relief Kerfs**, and Through Living Hinges with **animated 3D bending preview**), and **5-Slot Joint Fit Tolerance Comb**.
+  - **Automatic Non-Self-Intersecting Dogbone & T-Bone Corner Reliefs**, caliper-measured sheet thickness & fit tolerance, **Multi-Sheet 2D Nesting**, interactive **WebGL 3D Exploded / Bending Preview**, 1-click **Open in Cut-List & Cost**, and **Send Sheet to Toolpaths**.
+- **Cut-List, Sheet Cost & Rough Lumber (Board-Feet) Planner**:
+  - **Sheet Goods Optimizer**: Multi-sheet nesting with kerf compensation, `T/B/L/R` edge-banding length & border map, sheet/hardware cost estimator, reusable offcut detection, **Export CSV**, **Printable Shop Sheet (PDF/HTML)**, and **Send Sheet to CNC Toolpaths**.
+  - **Solid Hardwood Lumber (S4S) Planner**: Board-foot calculator for `4/4`, `5/4`, `6/4`, and `8/4` rough lumber with species \$/BF presets, milling waste factor, glue-up strip counts, and lumberyard CSV export.
+- **Templates & Shop Jigs (SVG / DXF / 3D → Router Template)**:
+  - Import custom **SVG / DXF** files, use **Design 2D Sketches** (1-click **Send to Woodworking** right from Sketch Palette!), or slice **Design 3D Solids** into MDF/acrylic router templates with **Brass Guide-Bushing Offset Compensation** (`±(BushingOD − BitØ)/2`), registration dowel holes, centerlines & engraved specs.
+  - Built-in CNC shop jigs: **Bent-Lamination Male + Female Curved MDF Forms** (with springback compensation & alignment dowels), **4-in-1 Corner Radius Jig**, **35 mm Euro Cup-Hinge Drill Jig**, **CNC T-Track Hold-Down Clamps**, and **Circle-Cutting Router Compass**.
 - **Inlay Studio**:
-  - **Tapered V-Carve Inlay** with interactive cross-section cutaway diagram, **3:2:1 ratio presets**, **Bottom Glue-Gap bottom-out warnings**, **V-Bit Flat-Tip compensation**, and **Test-Fit Troubleshooter** (*Too Tight* / *Too Loose*).
-  - **Straight-Bit Pocket Inlays** (auto-rounded corners `R ≥ bitRadius` + radial glue clearance) and **Butterfly / Bowtie (Dutchman) Key** generator with batch plug cutting.
-  - **Dual-Wood Contrast Preview** (Walnut, Maple, Cherry, Oak, Padauk, Purpleheart, Ebony), direct SVG/DXF import, and separate 1-click **Send Female Base** & **Send Male Plug (Auto-Mirrored + Outer Cutout Frame)** jobs.
-- **Woodworking Wizards & Shop Utilities**:
-  - **Spoilboard Surfacing & Slab Flattening** (Raster X/Y or Spiral-In + optional **MFT 20 mm Bench Dog** or **Threaded Insert** grid).
-  - **Cutting Board & Serving Tray Builder** (rounded board, Ballnose **Juice Groove**, **Dish Tray Pocket**, and recessed underside finger handles).
-  - **Safe-Retract Keyhole Wall Slots** (plunges at entry → feeds slot → returns to entry at full depth → retracts safely).
-  - **Fluted, Reeded, Wave, Scallop & Basketweave Panels** (ramped Ballnose strokes).
-  - **CNC Joinery Library** (Rounded-End Mortise & Loose Tenon, Sliding Dovetail with safe air lead-in/out) & **Two-Sided Flip Dowel-Pin Alignment Helper**.
+  - **Tapered V-Carve Inlay** with interactive dry-fit cross-section cutaway, **3:2:1 ratio presets**, **Bottom Glue-Gap warnings**, **V-Bit Flat-Tip compensation**, and **Test-Fit Troubleshooter**.
+  - **Straight-Bit Pocket Inlays** and **Butterfly / Bowtie (Dutchman) Key** generator with batch plug cutting, **Dual-Wood Contrast Preview**, SVG/DXF import, and separate **Female Base** & **Auto-Mirrored Male Plug** toolpaths.
+- **12 Shop Wizards & Utilities**:
+  - **Spoilboard & Slab Flattening** (+ **20 mm MFT Bench Dog** / threaded insert grid), **Cutting Board & Serving Tray** (Top/Underside face view, Ballnose juice groove, dish pocket & finger handles), **EDC & Valet Catch-All Tray** (3 bays + **Ø56.4 mm MagSafe puck recess**), **End-Grain Cutting Board Glue-Up Planner** (*Brick, Checkerboard, Chevron, Chaos* + Phase 1/2 cut schedule), **Router-Bit & Tool Organizer Tray** (`1/4"` & `1/2"` sockets + wrench pocket), **Picture Frame** (artwork rabbet, keyhole & half-lap/45° spline corners), **CNC Half-Blind & Through Dovetails** (vertical overhang fixture), **3D Relief Sign Plaque Builder** (*Arch, Oval, Shield, Tavern, Rect* + raised border & keyhole), **Safe-Retract Keyhole Wall Slots**, **Fluted / Wave / Scallop / Basketweave Panels**, **CNC Joinery Library**, and **Two-Sided Flip Dowel-Pin Alignment**.
+- **Built-In Feeds & Speeds + Chip-Load Calculator**:
+  - 8 woodworking/plastic materials, 7 cutter styles, machine rigidity presets, visual **Chip-Load Health Gauge** (*Rubbing / Sweet Spot / Overload*), multi-material cheat sheet, and **1-click Apply Feeds & Speeds to Active Toolpaths**.
 
 ### 2. Design (Autodesk Fusion 360-Style Parametric CAD + Photo/Relief)
-- **Unified Fusion 360 Command Ribbon**: Docked CAD ribbon with **`SOLID`**, contextual **`SKETCH`**, **`PHOTO / RELIEF`**, and **`WOODWORKING ↗`** tabs, **`CREATE ▾ / MODIFY ▾ / CONSTRUCT ▾ / INSPECT ▾ / INSERT`** menus, **`S` Design Shortcuts Search**, **Keyboard Shortcuts Cheat-Sheet (`?`)**, **Right-Click Context Menu**, **ViewCube**, **Browser Tree**, and **Bottom Parametric Timeline** with **Rollback Marker** & feature suppression.
+- **Unified Fusion 360 Command Ribbon**: Docked CAD ribbon with **`SOLID`**, contextual **`SKETCH`**, **`PHOTO / RELIEF`**, and **`→ WOODWORKING ▾`** one-click handoff menu (send custom sketches or 3D solids straight to Router Template, Inlay Studio, Waffle Slicer, or Cut-List), **`CREATE ▾ / MODIFY ▾ / CONSTRUCT ▾ / INSPECT ▾ / INSERT`** menus, **`S` Design Shortcuts Search**, **Keyboard Shortcuts Cheat-Sheet (`?`)**, **Right-Click Context Menu**, **ViewCube**, **Browser Tree**, and **Bottom Parametric Timeline** with **Rollback Marker** & feature suppression.
 - **Parametric Expression Engine (`fx Change Parameters`)**: Define named parameters (`wall`, `hole_d`, `fillet_r`) and math formulas (`stock_w - wall * 2`, `sin`, `cos`, `sqrt`) bound live to any sketch or 3D solid dimension.
 - **Interactive 2D Sketching (`XY` / `XZ` / `YZ` Planes)**:
   - Color-coded 3D Origin Planes (`XY` Top, `XZ` Front Vertical, `YZ` Right Vertical), Construction Offset Planes, or any 3D Solid Top Face.

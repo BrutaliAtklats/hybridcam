@@ -18,6 +18,12 @@ interface WoodworkingWizardsPageProps {
 const WIZARD_CARDS: Array<{ id: WizardKind; title: string; subtitle: string; badge: string }> = [
   { id: "spoilboard", title: "Spoilboard & Slab", subtitle: "Flattening + 20mm MFT dog grid", badge: "SHOP" },
   { id: "cuttingBoard", title: "Board & Serving Tray", subtitle: "Juice groove, dish & handles", badge: "KITCHEN" },
+  { id: "valetTray", title: "EDC & Valet Tray", subtitle: "Multi-bay + MagSafe puck", badge: "GIFT" },
+  { id: "endGrainBoard", title: "End-Grain Planner", subtitle: "Strip glue-up + CNC groove", badge: "BOARD" },
+  { id: "bitOrganizer", title: "Router-Bit Tray", subtitle: '1/4" & 1/2" sockets + wrench', badge: "RACK" },
+  { id: "pictureFrame", title: "Picture Frame", subtitle: "Artwork rabbet + spline/half-lap", badge: "FRAME" },
+  { id: "cncDovetail", title: "CNC Dovetails", subtitle: "Half-blind & through overhang", badge: "DOVETAIL" },
+  { id: "signPlaque", title: "Sign Plaque Builder", subtitle: "Arch/Oval/Shield raised frame", badge: "SIGN" },
   { id: "keyhole", title: "Keyhole Wall Slots", subtitle: "Safe entry-retract T-slot path", badge: "SAFE" },
   { id: "flutedPanel", title: "Fluted & Wave Panels", subtitle: "Reeded, scalloped & wave textures", badge: "TEXTURE" },
   { id: "joinery", title: "CNC Joinery Library", subtitle: "Mortise & tenon, sliding dovetail", badge: "JOINTS" },
@@ -275,6 +281,205 @@ export const WoodworkingWizardsPage: React.FC<WoodworkingWizardsPageProps> = ({ 
                   }}
                 />
                 Include Recessed Underside Finger Handles
+              </label>
+            </div>
+          )}
+
+          {cfg.kind === "valetTray" && (
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+              <label style={UI.label}>
+                Tray W (mm)
+                <input type="number" min={160} max={500} value={cfg.valetWidthMm} onChange={(e) => patch({ valetWidthMm: Number(e.target.value) || 260 })} style={UI.input} />
+              </label>
+              <label style={UI.label}>
+                Tray D (mm)
+                <input type="number" min={120} max={400} value={cfg.valetDepthMm} onChange={(e) => patch({ valetDepthMm: Number(e.target.value) || 180 })} style={UI.input} />
+              </label>
+              <label style={UI.label}>
+                Stock Thick (mm)
+                <input type="number" min={16} max={45} value={cfg.valetThickMm} onChange={(e) => patch({ valetThickMm: Number(e.target.value) || 22 })} style={UI.input} />
+              </label>
+              <label style={UI.label}>
+                Bay Depth (mm)
+                <input type="number" min={5} max={25} value={cfg.valetPocketDepthMm} onChange={(e) => patch({ valetPocketDepthMm: Number(e.target.value) || 12 })} style={UI.input} />
+              </label>
+              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "var(--hc-text, #cbd5e1)", gridColumn: "1 / -1" }}>
+                <input type="checkbox" checked={cfg.valetIncludeMagSafe} onChange={(e) => patch({ valetIncludeMagSafe: e.target.checked })} />
+                Include Ø56.4 mm MagSafe Puck Recess + USB-C Cord Channel
+              </label>
+            </div>
+          )}
+
+          {cfg.kind === "endGrainBoard" && (
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+              <label style={{ ...UI.label, gridColumn: "1 / -1" }}>
+                End-Grain Pattern
+                <select value={cfg.egPattern} onChange={(e) => patch({ egPattern: e.target.value as WizardConfig["egPattern"] })} style={UI.input}>
+                  <option value="brick">Running-Bond Brick Pattern</option>
+                  <option value="checkerboard">Classic Checkerboard</option>
+                  <option value="chevron">Diagonal Chevron / Herringbone</option>
+                  <option value="chaos">Chaos Random Strips</option>
+                </select>
+              </label>
+              <label style={UI.label}>
+                Board W (mm)
+                <input type="number" min={200} max={700} value={cfg.egWidthMm} onChange={(e) => patch({ egWidthMm: Number(e.target.value) || 380 })} style={UI.input} />
+              </label>
+              <label style={UI.label}>
+                Board D (mm)
+                <input type="number" min={160} max={500} value={cfg.egDepthMm} onChange={(e) => patch({ egDepthMm: Number(e.target.value) || 260 })} style={UI.input} />
+              </label>
+              <label style={UI.label}>
+                Thickness (mm)
+                <input type="number" min={24} max={75} value={cfg.egThickMm} onChange={(e) => patch({ egThickMm: Number(e.target.value) || 38 })} style={UI.input} />
+              </label>
+              <label style={UI.label}>
+                Strip Width (mm)
+                <input type="number" min={18} max={70} value={cfg.egStripWidthMm} onChange={(e) => patch({ egStripWidthMm: Number(e.target.value) || 38 })} style={UI.input} />
+              </label>
+              <label style={UI.label}>
+                Dark Species
+                <select value={cfg.egPrimaryWood} onChange={(e) => patch({ egPrimaryWood: e.target.value as WizardConfig["egPrimaryWood"] })} style={UI.input}>
+                  <option value="walnut">Black Walnut</option>
+                  <option value="cherry">American Cherry</option>
+                  <option value="padauk">African Padauk</option>
+                </select>
+              </label>
+              <label style={UI.label}>
+                Accent Species
+                <select value={cfg.egSecondaryWood} onChange={(e) => patch({ egSecondaryWood: e.target.value as WizardConfig["egSecondaryWood"] })} style={UI.input}>
+                  <option value="maple">Hard Maple</option>
+                  <option value="oak">White Oak</option>
+                </select>
+              </label>
+              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "var(--hc-text, #cbd5e1)", gridColumn: "1 / -1" }}>
+                <input type="checkbox" checked={cfg.egIncludeJuiceGroove} onChange={(e) => patch({ egIncludeJuiceGroove: e.target.checked })} />
+                Include CNC Juice Groove after Flattening
+              </label>
+            </div>
+          )}
+
+          {cfg.kind === "bitOrganizer" && (
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+              <label style={{ ...UI.label, gridColumn: "1 / -1" }}>
+                Router Bit Shank Sizes
+                <select value={cfg.bitOrgShankMode} onChange={(e) => patch({ bitOrgShankMode: e.target.value as WizardConfig["bitOrgShankMode"] })} style={UI.input}>
+                  <option value="mixed">Mixed (Front 1/4&quot; + Rear 1/2&quot; Shanks)</option>
+                  <option value="quarter">All 1/4&quot; Shanks (Ø6.8 mm sockets)</option>
+                  <option value="half">All 1/2&quot; Shanks (Ø13.2 mm sockets)</option>
+                </select>
+              </label>
+              <label style={UI.label}>
+                Columns
+                <input type="number" min={3} max={14} value={cfg.bitOrgCols} onChange={(e) => patch({ bitOrgCols: Number(e.target.value) || 8 })} style={UI.input} />
+              </label>
+              <label style={UI.label}>
+                Rows
+                <input type="number" min={1} max={6} value={cfg.bitOrgRows} onChange={(e) => patch({ bitOrgRows: Number(e.target.value) || 3 })} style={UI.input} />
+              </label>
+              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "var(--hc-text, #cbd5e1)", gridColumn: "1 / -1" }}>
+                <input type="checkbox" checked={cfg.bitOrgIncludeWrenchPocket} onChange={(e) => patch({ bitOrgIncludeWrenchPocket: e.target.checked })} />
+                Include Collet Wrench &amp; Bearings Pocket
+              </label>
+            </div>
+          )}
+
+          {cfg.kind === "pictureFrame" && (
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+              <label style={{ ...UI.label, gridColumn: "1 / -1" }}>
+                Corner Construction
+                <select value={cfg.frameCornerStyle} onChange={(e) => patch({ frameCornerStyle: e.target.value as WizardConfig["frameCornerStyle"] })} style={UI.input}>
+                  <option value="onePiece">One-Piece CNC Carved Frame (Solid Board)</option>
+                  <option value="halfLap">4-Piece Half-Lap CNC Corners</option>
+                  <option value="miterSpline">45° Mitered Corners + Spline Slots</option>
+                </select>
+              </label>
+              <label style={UI.label}>
+                Artwork W (mm)
+                <input type="number" min={80} max={900} value={cfg.frameArtWidthMm} onChange={(e) => patch({ frameArtWidthMm: Number(e.target.value) || 210 })} style={UI.input} />
+              </label>
+              <label style={UI.label}>
+                Artwork H (mm)
+                <input type="number" min={80} max={1100} value={cfg.frameArtHeightMm} onChange={(e) => patch({ frameArtHeightMm: Number(e.target.value) || 297 })} style={UI.input} />
+              </label>
+              <label style={UI.label}>
+                Frame Rail W (mm)
+                <input type="number" min={18} max={90} value={cfg.frameRailWidthMm} onChange={(e) => patch({ frameRailWidthMm: Number(e.target.value) || 36 })} style={UI.input} />
+              </label>
+              <label style={UI.label}>
+                Rabbet Depth (mm)
+                <input type="number" min={4} max={20} value={cfg.frameRabbetDepthMm} onChange={(e) => patch({ frameRabbetDepthMm: Number(e.target.value) || 9 })} style={UI.input} />
+              </label>
+            </div>
+          )}
+
+          {cfg.kind === "cncDovetail" && (
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+              <label style={{ ...UI.label, gridColumn: "1 / -1" }}>
+                Dovetail Joint Style
+                <select value={cfg.dtStyle} onChange={(e) => patch({ dtStyle: e.target.value as "through" | "halfBlind" })} style={UI.input}>
+                  <option value="through">Through Dovetails (Vertical Fixture)</option>
+                  <option value="halfBlind">Half-Blind Drawer Dovetails (72% depth)</option>
+                </select>
+              </label>
+              <label style={UI.label}>
+                Board Width (mm)
+                <input type="number" min={80} max={500} value={cfg.dtBoardWidthMm} onChange={(e) => patch({ dtBoardWidthMm: Number(e.target.value) || 160 })} style={UI.input} />
+              </label>
+              <label style={UI.label}>
+                Board Thick (mm)
+                <input type="number" min={10} max={32} value={cfg.dtBoardThickMm} onChange={(e) => patch({ dtBoardThickMm: Number(e.target.value) || 18 })} style={UI.input} />
+              </label>
+              <label style={UI.label}>
+                Dovetail Bit Angle
+                <select value={cfg.dtBitAngleDeg} onChange={(e) => patch({ dtBitAngleDeg: Number(e.target.value) as 7 | 8 | 14 })} style={UI.input}>
+                  <option value={7}>7° (Hardwood Fine)</option>
+                  <option value={8}>8° (Traditional)</option>
+                  <option value={14}>14° (Standard Router Bit)</option>
+                </select>
+              </label>
+              <label style={UI.label}>
+                Tail Count
+                <input type="number" min={2} max={10} value={cfg.dtTailCount} onChange={(e) => patch({ dtTailCount: Number(e.target.value) || 4 })} style={UI.input} />
+              </label>
+              <label style={{ ...UI.label, gridColumn: "1 / -1" }}>
+                Fit Clearance (mm)
+                <input type="number" min={-0.1} max={0.4} step={0.05} value={cfg.dtFitMm} onChange={(e) => patch({ dtFitMm: Number(e.target.value) })} style={UI.input} />
+              </label>
+            </div>
+          )}
+
+          {cfg.kind === "signPlaque" && (
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+              <label style={{ ...UI.label, gridColumn: "1 / -1" }}>
+                Plaque Silhouette
+                <select value={cfg.signShape} onChange={(e) => patch({ signShape: e.target.value as WizardConfig["signShape"] })} style={UI.input}>
+                  <option value="arch">Arch / Tombstone Sign</option>
+                  <option value="oval">Classic Oval Plaque</option>
+                  <option value="shield">Heraldic Shield / Crest</option>
+                  <option value="tavern">Scalloped Hanging Tavern Sign</option>
+                  <option value="rect">Rounded Shop Rectangle</option>
+                </select>
+              </label>
+              <label style={UI.label}>
+                Sign W (mm)
+                <input type="number" min={140} max={900} value={cfg.signWidthMm} onChange={(e) => patch({ signWidthMm: Number(e.target.value) || 340 })} style={UI.input} />
+              </label>
+              <label style={UI.label}>
+                Sign H (mm)
+                <input type="number" min={90} max={600} value={cfg.signHeightMm} onChange={(e) => patch({ signHeightMm: Number(e.target.value) || 200 })} style={UI.input} />
+              </label>
+              <label style={{ ...UI.label, gridColumn: "1 / -1" }}>
+                Headline Text
+                <input type="text" value={cfg.signHeadline} onChange={(e) => patch({ signHeadline: e.target.value })} style={UI.input} />
+              </label>
+              <label style={{ ...UI.label, gridColumn: "1 / -1" }}>
+                Subtitle (optional)
+                <input type="text" value={cfg.signSubtitle} onChange={(e) => patch({ signSubtitle: e.target.value })} style={UI.input} />
+              </label>
+              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "var(--hc-text, #cbd5e1)", gridColumn: "1 / -1" }}>
+                <input type="checkbox" checked={cfg.signIncludeKeyhole} onChange={(e) => patch({ signIncludeKeyhole: e.target.checked })} />
+                Add Back-Side Keyhole Hanging Slot
               </label>
             </div>
           )}
@@ -537,7 +742,7 @@ export const WoodworkingWizardsPage: React.FC<WoodworkingWizardsPageProps> = ({ 
             </defs>
 
             {/* Stock / Board Base Backdrop */}
-            {cfg.kind !== "cuttingBoard" && (
+            {cfg.kind !== "cuttingBoard" && cfg.kind !== "valetTray" && cfg.kind !== "endGrainBoard" && cfg.kind !== "bitOrganizer" && cfg.kind !== "pictureFrame" && cfg.kind !== "signPlaque" && (
               <rect
                 x={-result.boundsW * 0.5}
                 y={-result.boundsD * 0.5}
@@ -575,7 +780,38 @@ export const WoodworkingWizardsPage: React.FC<WoodworkingWizardsPageProps> = ({ 
             {/* SPECIALIZED RENDERERS PER WIZARD */}
             <g transform="scale(1, -1)">
               {/* 1. SPOILBOARD SURFACING: Actual Flycutter Swath + Centerline Passes + MFT Holes! */}
-              {cfg.kind === "spoilboard" && (
+              {cfg.kind === "signPlaque" &&
+              result.shapes
+                .filter((s) => s.kind === "text" && s.text)
+                .map((s, idx) => (
+                  <text
+                    key={s.id}
+                    x={s.xMm}
+                    y={-s.yMm}
+                    fill={idx === 0 ? "#f3d8a8" : "#d9b382"}
+                    stroke="#1c0f06"
+                    strokeWidth={0.8}
+                    fontFamily="Georgia, serif"
+                    fontSize={Math.max(10, s.heightMm * 0.92)}
+                    fontWeight={800}
+                    letterSpacing={2}
+                    textAnchor="middle"
+                    dominantBaseline="middle"
+                  >
+                    {s.text}
+                  </text>
+                ))}
+            {cfg.kind === "cncDovetail" && (
+              <>
+                <text x={0} y={-34 - cfg.dtBoardThickMm * 0.5 - 18} fill="#fbbf24" fontSize={dimFont * 0.86} fontWeight={700} textAnchor="middle">
+                  TAILS BOARD ({cfg.dtBitAngleDeg}° Dovetail Bit · Air Entry/Return)
+                </text>
+                <text x={0} y={34 + cfg.dtBoardThickMm * 0.5 + 16} fill="#7dd3fc" fontSize={dimFont * 0.86} fontWeight={700} textAnchor="middle">
+                  MATING PINS BOARD ({cfg.dtStyle === "halfBlind" ? "72% Half-Blind" : "100% Through"})
+                </text>
+              </>
+            )}
+            {cfg.kind === "spoilboard" && (
                 <>
                   <path
                     d={surfacingPath.d}
@@ -706,6 +942,194 @@ export const WoodworkingWizardsPage: React.FC<WoodworkingWizardsPageProps> = ({ 
                     );
                   }
                   return null;
+                })}
+
+              {/* 2B. EDC & VALET TRAY: Hardwood Body + Scooped Bays + Optional MagSafe Puck Recess */}
+              {cfg.kind === "valetTray" &&
+                result.shapes.map((s) => {
+                  const isOuter = s.name.includes("Outer");
+                  const isMag = s.name.includes("MagSafe") || s.name.includes("Cord");
+                  if (isOuter) {
+                    return (
+                      <rect
+                        key={s.id}
+                        x={s.xMm - s.widthMm * 0.5}
+                        y={s.yMm - s.heightMm * 0.5}
+                        width={s.widthMm}
+                        height={s.heightMm}
+                        rx={s.cornerRadiusMm}
+                        fill="url(#wizWoodGrain)"
+                        stroke="#38bdf8"
+                        strokeWidth={Math.max(1.4, result.boundsW * 0.005)}
+                      />
+                    );
+                  }
+                  if (s.kind === "circle") {
+                    return (
+                      <g key={s.id}>
+                        <circle cx={s.xMm} cy={s.yMm} r={s.widthMm * 0.5} fill="#1d1108" stroke="#38bdf8" strokeWidth={1.3} />
+                        <circle cx={s.xMm} cy={s.yMm} r={s.widthMm * 0.36} fill="none" stroke="#94a3b8" strokeDasharray="3 2" strokeWidth={0.9} />
+                      </g>
+                    );
+                  }
+                  return (
+                    <rect
+                      key={s.id}
+                      x={s.xMm - s.widthMm * 0.5}
+                      y={s.yMm - s.heightMm * 0.5}
+                      width={s.widthMm}
+                      height={s.heightMm}
+                      rx={s.cornerRadiusMm}
+                      fill={isMag ? "#1d1108" : "url(#wizDishGrad)"}
+                      stroke={isMag ? "#38bdf8" : "#2b190c"}
+                      strokeWidth={Math.max(1.4, result.boundsW * 0.006)}
+                    />
+                  );
+                })}
+
+              {/* 2C. END-GRAIN CUTTING BOARD PLANNER: Clipped Multi-Species Wood Tiles + CNC Juice Groove */}
+              {cfg.kind === "endGrainBoard" && (
+                <>
+                  <defs>
+                    <clipPath id="wizEgClip">
+                      <rect x={-result.boundsW * 0.5} y={-result.boundsD * 0.5} width={result.boundsW} height={result.boundsD} rx={14} />
+                    </clipPath>
+                  </defs>
+                  <g clipPath="url(#wizEgClip)">
+                    {result.endGrainTiles?.map((tile, ti) => (
+                      <rect key={ti} x={tile.xMm} y={tile.yMm} width={tile.wMm} height={tile.hMm} fill={tile.fillHex} stroke="rgba(0,0,0,0.22)" strokeWidth={0.7} />
+                    ))}
+                  </g>
+                  <rect x={-result.boundsW * 0.5} y={-result.boundsD * 0.5} width={result.boundsW} height={result.boundsD} rx={14} fill="none" stroke="#38bdf8" strokeWidth={Math.max(1.6, result.boundsW * 0.004)} />
+                  {result.shapes
+                    .filter((s) => s.name.includes("Juice"))
+                    .map((s) => (
+                      <g key={s.id}>
+                        <rect x={s.xMm - s.widthMm * 0.5} y={s.yMm - s.heightMm * 0.5} width={s.widthMm} height={s.heightMm} rx={s.cornerRadiusMm} fill="none" stroke="#1c0f06" strokeWidth={Math.max(5.5, result.boundsW * 0.02)} />
+                        <rect x={s.xMm - s.widthMm * 0.5} y={s.yMm - s.heightMm * 0.5} width={s.widthMm} height={s.heightMm} rx={s.cornerRadiusMm} fill="none" stroke="#e6c999" strokeOpacity={0.5} strokeWidth={Math.max(1.8, result.boundsW * 0.006)} />
+                      </g>
+                    ))}
+                </>
+              )}
+
+              {/* 2D. ROUTER-BIT & TOOL ORGANIZER TRAY */}
+              {cfg.kind === "bitOrganizer" &&
+                result.shapes.map((s) => {
+                  if (s.role === "cutout") {
+                    return (
+                      <rect
+                        key={s.id}
+                        x={s.xMm - s.widthMm * 0.5}
+                        y={s.yMm - s.heightMm * 0.5}
+                        width={s.widthMm}
+                        height={s.heightMm}
+                        rx={s.cornerRadiusMm}
+                        fill="url(#wizWoodGrain)"
+                        stroke="#38bdf8"
+                        strokeWidth={Math.max(1.4, result.boundsW * 0.004)}
+                      />
+                    );
+                  }
+                  if (s.kind === "rect") {
+                    return (
+                      <rect
+                        key={s.id}
+                        x={s.xMm - s.widthMm * 0.5}
+                        y={s.yMm - s.heightMm * 0.5}
+                        width={s.widthMm}
+                        height={s.heightMm}
+                        rx={s.cornerRadiusMm}
+                        fill="url(#wizDishGrad)"
+                        stroke="#f59e0b"
+                        strokeWidth={1.3}
+                      />
+                    );
+                  }
+                  if (s.kind === "circle") {
+                    const isHalf = s.widthMm > 10;
+                    return (
+                      <g key={s.id}>
+                        <circle cx={s.xMm} cy={s.yMm} r={s.widthMm * 0.5} fill="#0c1018" stroke={isHalf ? "#f59e0b" : "#38bdf8"} strokeWidth={1.4} />
+                        <circle cx={s.xMm} cy={s.yMm} r={s.widthMm * 0.16} fill={isHalf ? "#fbbf24" : "#7dd3fc"} />
+                      </g>
+                    );
+                  }
+                  return null;
+                })}
+
+              {/* 2E. PICTURE FRAME: Hardwood Frame + Rear Artwork Rabbet + Sight Opening + Corner Joinery */}
+              {cfg.kind === "pictureFrame" &&
+                result.shapes.map((s) => {
+                  if (s.name.includes("Outer")) {
+                    return <rect key={s.id} x={s.xMm - s.widthMm * 0.5} y={s.yMm - s.heightMm * 0.5} width={s.widthMm} height={s.heightMm} rx={s.cornerRadiusMm} fill="url(#wizWoodGrain)" stroke="#38bdf8" strokeWidth={Math.max(1.5, result.boundsW * 0.004)} />;
+                  }
+                  if (s.name.includes("Rabbet")) {
+                    return <rect key={s.id} x={s.xMm - s.widthMm * 0.5} y={s.yMm - s.heightMm * 0.5} width={s.widthMm} height={s.heightMm} rx={s.cornerRadiusMm} fill="rgba(245,158,11,0.22)" stroke="#fbbf24" strokeDasharray="5 3" strokeWidth={Math.max(1.2, result.boundsW * 0.0032)} />;
+                  }
+                  if (s.name.includes("Opening")) {
+                    return <rect key={s.id} x={s.xMm - s.widthMm * 0.5} y={s.yMm - s.heightMm * 0.5} width={s.widthMm} height={s.heightMm} rx={s.cornerRadiusMm} fill="#0c1018" stroke="#38bdf8" strokeWidth={Math.max(1.3, result.boundsW * 0.0035)} />;
+                  }
+                  if (s.name.includes("Half-Lap")) {
+                    return <rect key={s.id} x={s.xMm - s.widthMm * 0.5} y={s.yMm - s.heightMm * 0.5} width={s.widthMm} height={s.heightMm} rx={2} fill="rgba(245,158,11,0.34)" stroke="#f59e0b" strokeWidth={1.2} />;
+                  }
+                  const pts = shapeToPolylineMm(s);
+                  if (pts.length >= 2) {
+                    const isKh = s.name.includes("Keyhole");
+                    return (
+                      <g key={s.id}>
+                        <line x1={pts[0][0]} y1={pts[0][1]} x2={pts[1][0]} y2={pts[1][1]} stroke={isKh ? "#f59e0b" : "#38bdf8"} strokeWidth={isKh ? 5 : 3.5} strokeLinecap="round" />
+                        {isKh && <circle cx={pts[0][0]} cy={pts[0][1]} r={4.5} fill="#0c1018" stroke="#fbbf24" strokeWidth={1.5} />}
+                      </g>
+                    );
+                  }
+                  return null;
+                })}
+
+              {/* 2F. CNC DOVETAILS: Upper Tails Board (Safe Air Lead-In/Out) + Lower Mating Pins Board */}
+              {cfg.kind === "cncDovetail" &&
+                result.shapes.map((s) => {
+                  if (s.kind === "rect") {
+                    return <rect key={s.id} x={s.xMm - s.widthMm * 0.5} y={s.yMm - s.heightMm * 0.5} width={s.widthMm} height={s.heightMm} rx={2} fill="#1f1208" stroke="#38bdf8" strokeWidth={1.3} />;
+                  }
+                  const pts = shapeToPolylineMm(s);
+                  if (pts.length >= 2) {
+                    return (
+                      <g key={s.id}>
+                        <line x1={pts[0][0]} y1={pts[0][1]} x2={pts[1][0]} y2={pts[1][1]} stroke="#1f1208" strokeWidth={Math.max(7, s.widthMm * 0.85)} />
+                        <line x1={pts[0][0]} y1={pts[0][1]} x2={pts[1][0]} y2={pts[1][1]} stroke="#f59e0b" strokeWidth={1.6} strokeDasharray="4 2" />
+                        <circle cx={pts[0][0]} cy={pts[0][1]} r={3.5} fill="#22c55e" />
+                        <circle cx={pts[1][0]} cy={pts[1][1]} r={3.5} fill="#38bdf8" />
+                      </g>
+                    );
+                  }
+                  return null;
+                })}
+
+              {/* 2G. 3D RELIEF SIGN PLAQUE: Shaped Blank + Recessed Field + Raised Border + Keyhole */}
+              {cfg.kind === "signPlaque" &&
+                result.shapes.map((s) => {
+                  if (s.kind === "text") return null;
+                  const pts = shapeToPolylineMm(s);
+                  if (pts.length < 2) return null;
+                  if (s.name.includes("Keyhole")) {
+                    return (
+                      <g key={s.id}>
+                        <line x1={pts[0][0]} y1={pts[0][1]} x2={pts[1][0]} y2={pts[1][1]} stroke="#f59e0b" strokeDasharray="3 2" strokeWidth={3} strokeLinecap="round" />
+                        <circle cx={pts[0][0]} cy={pts[0][1]} r={4} fill="#0c1018" stroke="#fbbf24" strokeWidth={1.4} />
+                      </g>
+                    );
+                  }
+                  const isOuter = s.name.includes("Outline");
+                  const d = pts.map(([px, py], i) => `${i === 0 ? "M" : "L"}${px} ${py}`).join(" ") + " Z";
+                  return (
+                    <path
+                      key={s.id}
+                      d={d}
+                      fill={isOuter ? "url(#wizWoodGrain)" : "url(#wizDishGrad)"}
+                      stroke={isOuter ? "#38bdf8" : "#deb887"}
+                      strokeWidth={Math.max(1.5, result.boundsW * 0.004)}
+                    />
+                  );
                 })}
 
               {/* 3. KEYHOLE WALL SLOTS: Shaded T-Slot Undercut + Entry Bore + Return Motion Arrows */}
@@ -846,6 +1270,37 @@ export const WoodworkingWizardsPage: React.FC<WoodworkingWizardsPageProps> = ({ 
                 </text>
               </>
             )}
+            {cfg.kind === "signPlaque" &&
+              result.shapes
+                .filter((s) => s.kind === "text" && s.text)
+                .map((s, idx) => (
+                  <text
+                    key={s.id}
+                    x={s.xMm}
+                    y={-s.yMm}
+                    fill={idx === 0 ? "#f3d8a8" : "#d9b382"}
+                    stroke="#1c0f06"
+                    strokeWidth={0.8}
+                    fontFamily="Georgia, serif"
+                    fontSize={Math.max(10, s.heightMm * 0.92)}
+                    fontWeight={800}
+                    letterSpacing={2}
+                    textAnchor="middle"
+                    dominantBaseline="middle"
+                  >
+                    {s.text}
+                  </text>
+                ))}
+            {cfg.kind === "cncDovetail" && (
+              <>
+                <text x={0} y={-34 - cfg.dtBoardThickMm * 0.5 - 18} fill="#fbbf24" fontSize={dimFont * 0.86} fontWeight={700} textAnchor="middle">
+                  TAILS BOARD ({cfg.dtBitAngleDeg}° Dovetail Bit · Air Entry/Return)
+                </text>
+                <text x={0} y={34 + cfg.dtBoardThickMm * 0.5 + 16} fill="#7dd3fc" fontSize={dimFont * 0.86} fontWeight={700} textAnchor="middle">
+                  MATING PINS BOARD ({cfg.dtStyle === "halfBlind" ? "72% Half-Blind" : "100% Through"})
+                </text>
+              </>
+            )}
             {cfg.kind === "spoilboard" && (
               <text x={0} y={result.boundsD * 0.5 + padY * 0.55} fill="#7dd3fc" fontSize={dimFont * 0.92} fontWeight={700} textAnchor="middle">
                 {surfacingPath.passes} Surfacing Passes · Ø{surfacingPath.bitDiam} mm Flycutter · {cfg.surfStepoverPct}% Stepover
@@ -861,6 +1316,205 @@ export const WoodworkingWizardsPage: React.FC<WoodworkingWizardsPageProps> = ({ 
           </svg>
 
           {/* Keyhole Side-View Safe-Retract Mini Diagram Overlay (Bottom-Right) */}
+          {cfg.kind === "valetTray" && (
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+              <label style={UI.label}>
+                Tray W (mm)
+                <input type="number" min={160} max={500} value={cfg.valetWidthMm} onChange={(e) => patch({ valetWidthMm: Number(e.target.value) || 260 })} style={UI.input} />
+              </label>
+              <label style={UI.label}>
+                Tray D (mm)
+                <input type="number" min={120} max={400} value={cfg.valetDepthMm} onChange={(e) => patch({ valetDepthMm: Number(e.target.value) || 180 })} style={UI.input} />
+              </label>
+              <label style={UI.label}>
+                Stock Thick (mm)
+                <input type="number" min={16} max={45} value={cfg.valetThickMm} onChange={(e) => patch({ valetThickMm: Number(e.target.value) || 22 })} style={UI.input} />
+              </label>
+              <label style={UI.label}>
+                Bay Depth (mm)
+                <input type="number" min={5} max={25} value={cfg.valetPocketDepthMm} onChange={(e) => patch({ valetPocketDepthMm: Number(e.target.value) || 12 })} style={UI.input} />
+              </label>
+              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "var(--hc-text, #cbd5e1)", gridColumn: "1 / -1" }}>
+                <input type="checkbox" checked={cfg.valetIncludeMagSafe} onChange={(e) => patch({ valetIncludeMagSafe: e.target.checked })} />
+                Include Ø56.4 mm MagSafe Puck Recess + USB-C Cord Channel
+              </label>
+            </div>
+          )}
+
+          {cfg.kind === "endGrainBoard" && (
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+              <label style={{ ...UI.label, gridColumn: "1 / -1" }}>
+                End-Grain Pattern
+                <select value={cfg.egPattern} onChange={(e) => patch({ egPattern: e.target.value as WizardConfig["egPattern"] })} style={UI.input}>
+                  <option value="brick">Running-Bond Brick Pattern</option>
+                  <option value="checkerboard">Classic Checkerboard</option>
+                  <option value="chevron">Diagonal Chevron / Herringbone</option>
+                  <option value="chaos">Chaos Random Strips</option>
+                </select>
+              </label>
+              <label style={UI.label}>
+                Board W (mm)
+                <input type="number" min={200} max={700} value={cfg.egWidthMm} onChange={(e) => patch({ egWidthMm: Number(e.target.value) || 380 })} style={UI.input} />
+              </label>
+              <label style={UI.label}>
+                Board D (mm)
+                <input type="number" min={160} max={500} value={cfg.egDepthMm} onChange={(e) => patch({ egDepthMm: Number(e.target.value) || 260 })} style={UI.input} />
+              </label>
+              <label style={UI.label}>
+                Thickness (mm)
+                <input type="number" min={24} max={75} value={cfg.egThickMm} onChange={(e) => patch({ egThickMm: Number(e.target.value) || 38 })} style={UI.input} />
+              </label>
+              <label style={UI.label}>
+                Strip Width (mm)
+                <input type="number" min={18} max={70} value={cfg.egStripWidthMm} onChange={(e) => patch({ egStripWidthMm: Number(e.target.value) || 38 })} style={UI.input} />
+              </label>
+              <label style={UI.label}>
+                Dark Species
+                <select value={cfg.egPrimaryWood} onChange={(e) => patch({ egPrimaryWood: e.target.value as WizardConfig["egPrimaryWood"] })} style={UI.input}>
+                  <option value="walnut">Black Walnut</option>
+                  <option value="cherry">American Cherry</option>
+                  <option value="padauk">African Padauk</option>
+                </select>
+              </label>
+              <label style={UI.label}>
+                Accent Species
+                <select value={cfg.egSecondaryWood} onChange={(e) => patch({ egSecondaryWood: e.target.value as WizardConfig["egSecondaryWood"] })} style={UI.input}>
+                  <option value="maple">Hard Maple</option>
+                  <option value="oak">White Oak</option>
+                </select>
+              </label>
+              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "var(--hc-text, #cbd5e1)", gridColumn: "1 / -1" }}>
+                <input type="checkbox" checked={cfg.egIncludeJuiceGroove} onChange={(e) => patch({ egIncludeJuiceGroove: e.target.checked })} />
+                Include CNC Juice Groove after Flattening
+              </label>
+            </div>
+          )}
+
+          {cfg.kind === "bitOrganizer" && (
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+              <label style={{ ...UI.label, gridColumn: "1 / -1" }}>
+                Router Bit Shank Sizes
+                <select value={cfg.bitOrgShankMode} onChange={(e) => patch({ bitOrgShankMode: e.target.value as WizardConfig["bitOrgShankMode"] })} style={UI.input}>
+                  <option value="mixed">Mixed (Front 1/4&quot; + Rear 1/2&quot; Shanks)</option>
+                  <option value="quarter">All 1/4&quot; Shanks (Ø6.8 mm sockets)</option>
+                  <option value="half">All 1/2&quot; Shanks (Ø13.2 mm sockets)</option>
+                </select>
+              </label>
+              <label style={UI.label}>
+                Columns
+                <input type="number" min={3} max={14} value={cfg.bitOrgCols} onChange={(e) => patch({ bitOrgCols: Number(e.target.value) || 8 })} style={UI.input} />
+              </label>
+              <label style={UI.label}>
+                Rows
+                <input type="number" min={1} max={6} value={cfg.bitOrgRows} onChange={(e) => patch({ bitOrgRows: Number(e.target.value) || 3 })} style={UI.input} />
+              </label>
+              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "var(--hc-text, #cbd5e1)", gridColumn: "1 / -1" }}>
+                <input type="checkbox" checked={cfg.bitOrgIncludeWrenchPocket} onChange={(e) => patch({ bitOrgIncludeWrenchPocket: e.target.checked })} />
+                Include Collet Wrench &amp; Bearings Pocket
+              </label>
+            </div>
+          )}
+
+          {cfg.kind === "pictureFrame" && (
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+              <label style={{ ...UI.label, gridColumn: "1 / -1" }}>
+                Corner Construction
+                <select value={cfg.frameCornerStyle} onChange={(e) => patch({ frameCornerStyle: e.target.value as WizardConfig["frameCornerStyle"] })} style={UI.input}>
+                  <option value="onePiece">One-Piece CNC Carved Frame (Solid Board)</option>
+                  <option value="halfLap">4-Piece Half-Lap CNC Corners</option>
+                  <option value="miterSpline">45° Mitered Corners + Spline Slots</option>
+                </select>
+              </label>
+              <label style={UI.label}>
+                Artwork W (mm)
+                <input type="number" min={80} max={900} value={cfg.frameArtWidthMm} onChange={(e) => patch({ frameArtWidthMm: Number(e.target.value) || 210 })} style={UI.input} />
+              </label>
+              <label style={UI.label}>
+                Artwork H (mm)
+                <input type="number" min={80} max={1100} value={cfg.frameArtHeightMm} onChange={(e) => patch({ frameArtHeightMm: Number(e.target.value) || 297 })} style={UI.input} />
+              </label>
+              <label style={UI.label}>
+                Frame Rail W (mm)
+                <input type="number" min={18} max={90} value={cfg.frameRailWidthMm} onChange={(e) => patch({ frameRailWidthMm: Number(e.target.value) || 36 })} style={UI.input} />
+              </label>
+              <label style={UI.label}>
+                Rabbet Depth (mm)
+                <input type="number" min={4} max={20} value={cfg.frameRabbetDepthMm} onChange={(e) => patch({ frameRabbetDepthMm: Number(e.target.value) || 9 })} style={UI.input} />
+              </label>
+            </div>
+          )}
+
+          {cfg.kind === "cncDovetail" && (
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+              <label style={{ ...UI.label, gridColumn: "1 / -1" }}>
+                Dovetail Joint Style
+                <select value={cfg.dtStyle} onChange={(e) => patch({ dtStyle: e.target.value as "through" | "halfBlind" })} style={UI.input}>
+                  <option value="through">Through Dovetails (Vertical Fixture)</option>
+                  <option value="halfBlind">Half-Blind Drawer Dovetails (72% depth)</option>
+                </select>
+              </label>
+              <label style={UI.label}>
+                Board Width (mm)
+                <input type="number" min={80} max={500} value={cfg.dtBoardWidthMm} onChange={(e) => patch({ dtBoardWidthMm: Number(e.target.value) || 160 })} style={UI.input} />
+              </label>
+              <label style={UI.label}>
+                Board Thick (mm)
+                <input type="number" min={10} max={32} value={cfg.dtBoardThickMm} onChange={(e) => patch({ dtBoardThickMm: Number(e.target.value) || 18 })} style={UI.input} />
+              </label>
+              <label style={UI.label}>
+                Dovetail Bit Angle
+                <select value={cfg.dtBitAngleDeg} onChange={(e) => patch({ dtBitAngleDeg: Number(e.target.value) as 7 | 8 | 14 })} style={UI.input}>
+                  <option value={7}>7° (Hardwood Fine)</option>
+                  <option value={8}>8° (Traditional)</option>
+                  <option value={14}>14° (Standard Router Bit)</option>
+                </select>
+              </label>
+              <label style={UI.label}>
+                Tail Count
+                <input type="number" min={2} max={10} value={cfg.dtTailCount} onChange={(e) => patch({ dtTailCount: Number(e.target.value) || 4 })} style={UI.input} />
+              </label>
+              <label style={{ ...UI.label, gridColumn: "1 / -1" }}>
+                Fit Clearance (mm)
+                <input type="number" min={-0.1} max={0.4} step={0.05} value={cfg.dtFitMm} onChange={(e) => patch({ dtFitMm: Number(e.target.value) })} style={UI.input} />
+              </label>
+            </div>
+          )}
+
+          {cfg.kind === "signPlaque" && (
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+              <label style={{ ...UI.label, gridColumn: "1 / -1" }}>
+                Plaque Silhouette
+                <select value={cfg.signShape} onChange={(e) => patch({ signShape: e.target.value as WizardConfig["signShape"] })} style={UI.input}>
+                  <option value="arch">Arch / Tombstone Sign</option>
+                  <option value="oval">Classic Oval Plaque</option>
+                  <option value="shield">Heraldic Shield / Crest</option>
+                  <option value="tavern">Scalloped Hanging Tavern Sign</option>
+                  <option value="rect">Rounded Shop Rectangle</option>
+                </select>
+              </label>
+              <label style={UI.label}>
+                Sign W (mm)
+                <input type="number" min={140} max={900} value={cfg.signWidthMm} onChange={(e) => patch({ signWidthMm: Number(e.target.value) || 340 })} style={UI.input} />
+              </label>
+              <label style={UI.label}>
+                Sign H (mm)
+                <input type="number" min={90} max={600} value={cfg.signHeightMm} onChange={(e) => patch({ signHeightMm: Number(e.target.value) || 200 })} style={UI.input} />
+              </label>
+              <label style={{ ...UI.label, gridColumn: "1 / -1" }}>
+                Headline Text
+                <input type="text" value={cfg.signHeadline} onChange={(e) => patch({ signHeadline: e.target.value })} style={UI.input} />
+              </label>
+              <label style={{ ...UI.label, gridColumn: "1 / -1" }}>
+                Subtitle (optional)
+                <input type="text" value={cfg.signSubtitle} onChange={(e) => patch({ signSubtitle: e.target.value })} style={UI.input} />
+              </label>
+              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "var(--hc-text, #cbd5e1)", gridColumn: "1 / -1" }}>
+                <input type="checkbox" checked={cfg.signIncludeKeyhole} onChange={(e) => patch({ signIncludeKeyhole: e.target.checked })} />
+                Add Back-Side Keyhole Hanging Slot
+              </label>
+            </div>
+          )}
+
           {cfg.kind === "keyhole" && (
             <div
               style={{

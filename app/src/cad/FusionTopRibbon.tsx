@@ -3,6 +3,7 @@ import { DesignIcon, DesignIconName } from "../DesignIcons";
 import { LayoutToolMode } from "../PictureLayoutView";
 import { BooleanOp, SolidPrimitiveKind } from "../solidCsg";
 import { SketchToolMode } from "../VectorSketchView";
+import { WoodworkingImportTarget } from "../woodworking/woodworkingTypes";
 
 interface Props {
   designMode: "picture" | "model3d";
@@ -67,6 +68,7 @@ interface Props {
   onOpenParameters: () => void;
   onDeleteActiveSolid: () => void;
   onOpenWoodworking?: () => void;
+  onSendToWoodworking?: (target: WoodworkingImportTarget) => void;
 }
 
 /**
@@ -281,19 +283,109 @@ export const FusionTopRibbon: React.FC<Props> = (props) => {
           >
             PHOTO / RELIEF
           </button>
-          {props.onOpenWoodworking && (
-            <button
-              type="button"
-              onClick={props.onOpenWoodworking}
-              title="Open Plywood & Flat-Pack, Inlay Studio & Woodworking Wizards"
-              style={{
-                ...tabBtn(false),
-                color: "#fbbf24",
-                marginLeft: 4,
-              }}
-            >
-              WOODWORKING ↗
-            </button>
+          {(props.onOpenWoodworking || props.onSendToWoodworking) && (
+            <div style={{ position: "relative", marginLeft: 4 }}>
+              <button
+                type="button"
+                onClick={() => {
+                  if (props.onSendToWoodworking) {
+                    setOpenMenu((m) => (m === "woodworkingSend" ? null : "woodworkingSend"));
+                  } else {
+                    props.onOpenWoodworking?.();
+                  }
+                }}
+                title="Send your custom sketch or 3D design directly to Woodworking tools (Router Template, Inlay, Waffle Slicer, Cut-List)"
+                style={{
+                  ...tabBtn(openMenu === "woodworkingSend"),
+                  color: "#fbbf24",
+                }}
+              >
+                → WOODWORKING ▾
+              </button>
+              {openMenu === "woodworkingSend" && (
+                <div
+                  style={{
+                    position: "absolute",
+                    top: "100%",
+                    left: 0,
+                    marginTop: 2,
+                    minWidth: 270,
+                    background: "#1e2024",
+                    border: "1px solid #44484e",
+                    borderRadius: 6,
+                    padding: 5,
+                    boxShadow: "0 12px 32px rgba(0,0,0,0.65)",
+                    zIndex: 60,
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 2,
+                  }}
+                >
+                  <div style={{ fontSize: 9.5, fontWeight: 700, color: "#94a3b8", padding: "3px 8px", letterSpacing: "0.06em" }}>
+                    SEND ACTIVE DESIGN TO WOODWORKING
+                  </div>
+                  {(
+                    [
+                      ["templateFromSketch", "◎ Custom Sketch → Router Template", "Guide-bushing offset or 1:1 flush-trim MDF template"],
+                      ["templateFrom3d", "◎ 3D Solid Model → Router Template", "Project 3D body into MDF/acrylic routing template"],
+                      ["inlayFromSketch", "❖ Custom Sketch → Inlay Studio", "V-Carve tapered or straight-bit inlay pocket & plug"],
+                      ["waffleFrom3d", "▤ 3D Model → 3D Waffle Slicer", "Interlocking ribbed plywood slices from 3D volume"],
+                      ["cutlistFromDesign", "▦ Design Parts → Cut-List & Cost", "Sheet yield, edge-banding, CSV & printable shop PDF"],
+                    ] as const
+                  ).map(([target, title, desc]) => (
+                    <button
+                      key={target}
+                      type="button"
+                      onClick={() => {
+                        setOpenMenu(null);
+                        props.onSendToWoodworking?.(target);
+                      }}
+                      style={{
+                        textAlign: "left",
+                        padding: "6px 8px",
+                        borderRadius: 5,
+                        border: "none",
+                        background: "transparent",
+                        color: "#f8fafc",
+                        cursor: "pointer",
+                      }}
+                      onMouseEnter={(e) => (e.currentTarget.style.background = "rgba(56, 189, 248, 0.16)")}
+                      onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+                    >
+                      <div style={{ fontSize: 11.5, fontWeight: 700 }}>{title}</div>
+                      <div style={{ fontSize: 9.5, color: "#94a3b8" }}>{desc}</div>
+                    </button>
+                  ))}
+                  {props.onOpenWoodworking && (
+                    <>
+                      <div style={{ height: 1, background: "#35383d", margin: "3px 4px" }} />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenMenu(null);
+                          props.onOpenWoodworking?.();
+                        }}
+                        style={{
+                          textAlign: "left",
+                          padding: "5px 8px",
+                          borderRadius: 5,
+                          border: "none",
+                          background: "transparent",
+                          color: "#fbbf24",
+                          fontSize: 11,
+                          fontWeight: 700,
+                          cursor: "pointer",
+                        }}
+                        onMouseEnter={(e) => (e.currentTarget.style.background = "rgba(251, 191, 36, 0.14)")}
+                        onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+                      >
+                        Open Woodworking Workspace ↗
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
           )}
         </div>
 

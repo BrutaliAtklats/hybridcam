@@ -2,7 +2,19 @@ import { StrategyKey, ToolPreset } from "../camEngine";
 import { SolidModelNode } from "../solidCsg";
 import { VectorShape } from "../vectorSketch";
 
-export type WoodworkingSubTab = "plywood" | "inlay" | "wizards";
+export type WoodworkingSubTab = "plywood" | "cutlist" | "templates" | "inlay" | "wizards" | "feeds";
+
+export type WoodworkingImportTarget =
+  | "templateFromSketch"
+  | "templateFrom3d"
+  | "inlayFromSketch"
+  | "waffleFrom3d"
+  | "cutlistFromDesign";
+
+export interface WoodworkingHandoffRequest {
+  seq: number;
+  target: WoodworkingImportTarget;
+}
 
 export type DogboneStyle = "none" | "dogbone" | "tbone";
 

@@ -4,6 +4,7 @@ import { ParamInput } from "../ParametricModal";
 import { UI } from "../uiTheme";
 import { SketchPlaneAxis, SketchRegion, VectorRole, VectorShape } from "../vectorSketch";
 import { SketchTraceImage } from "../VectorSketchView";
+import { WoodworkingImportTarget } from "../woodworking/woodworkingTypes";
 
 interface Props {
   sketchPlaneAxis?: SketchPlaneAxis;
@@ -29,6 +30,7 @@ interface Props {
   onApplyConstraint: (kind: "concentric" | "equal" | "alignH" | "alignV") => void;
   onProjectActiveSolid: () => void;
   onOpenSketchPattern: () => void;
+  onSendToWoodworking?: (target: WoodworkingImportTarget) => void;
   onFinishSketch: () => void;
 }
 
@@ -56,6 +58,7 @@ export const FusionSketchPalette: React.FC<Props> = ({
   onApplyConstraint,
   onProjectActiveSolid,
   onOpenSketchPattern,
+  onSendToWoodworking,
   onFinishSketch,
 }) => {
   const patchParam = (field: keyof VectorShape, numVal: number, expr?: string) => {
@@ -454,6 +457,48 @@ export const FusionSketchPalette: React.FC<Props> = ({
               <option value="model3d">3D Boss / Extrude</option>
             </select>
           </label>
+        </div>
+      )}
+
+      {onSendToWoodworking && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 4, borderTop: "1px solid #334155", paddingTop: 8 }}>
+          <span style={{ fontSize: 10, fontWeight: 700, color: "#fbbf24", letterSpacing: "0.06em" }}>
+            SEND TO WOODWORKING
+          </span>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4 }}>
+            <button
+              type="button"
+              onClick={() => onSendToWoodworking("templateFromSketch")}
+              title="Turn this custom sketch into a compensated MDF/acrylic router template"
+              style={{ ...UI.btnSecondary, fontSize: 10, padding: "5px 6px", color: "#7dd3fc", borderColor: "rgba(56,189,248,0.45)" }}
+            >
+              ◎ Router Template
+            </button>
+            <button
+              type="button"
+              onClick={() => onSendToWoodworking("inlayFromSketch")}
+              title="Use this custom sketch as V-Carve or Straight Inlay artwork"
+              style={{ ...UI.btnSecondary, fontSize: 10, padding: "5px 6px", color: "#fbbf24", borderColor: "rgba(251,191,36,0.4)" }}
+            >
+              ❖ Inlay Studio
+            </button>
+            <button
+              type="button"
+              onClick={() => onSendToWoodworking("cutlistFromDesign")}
+              title="Import sketch bounding sizes into the Cut-List & Cost Optimizer"
+              style={{ ...UI.btnSecondary, fontSize: 10, padding: "5px 6px", color: "#86efac" }}
+            >
+              ▦ Cut-List &amp; Cost
+            </button>
+            <button
+              type="button"
+              onClick={() => onSendToWoodworking("waffleFrom3d")}
+              title="Slice 3D design into interlocking plywood waffle ribs"
+              style={{ ...UI.btnSecondary, fontSize: 10, padding: "5px 6px", color: "#cbd5e1" }}
+            >
+              ▤ Waffle Slicer
+            </button>
+          </div>
         </div>
       )}
 

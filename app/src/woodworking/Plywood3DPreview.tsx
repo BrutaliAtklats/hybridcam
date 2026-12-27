@@ -1,11 +1,23 @@
 import React, { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { SolidModelNode } from "../solidCsg";
+import { KerfBend3DMeta, PlywoodBuilderKind, PlywoodPart } from "./plywoodEngine";
+
+export interface VFold3DMeta {
+  W: number;
+  D: number;
+  H: number;
+  t: number;
+  skinMm: number;
+}
 
 interface Plywood3DPreviewProps {
-  solids: SolidModelNode[];
-  explodeAmount: number; // 0..1
+  parts: PlywoodPart[];
+  builder: PlywoodBuilderKind;
+  thicknessMm: number;
+  vFoldMeta?: VFold3DMeta;
+  kerfMeta?: KerfBend3DMeta;
+  explodeAmount: number; // 0..1 (Explode / Unfold / Bend)
   cameraTrigger?: { preset: "iso" | "front" | "top"; seq: number };
 }
 
@@ -35,6 +47,7 @@ function createBirchTexture(): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1 / 180, 1 / 180);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
@@ -53,12 +66,354 @@ function createPlyEdgeTexture(): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1 / 48, 1 / 12);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
+/** Convert a closed local 2D part ring + circular through-cutout holes into a clean centered THREE.Shape. */
+function buildPartShape(part: PlywoodPart): THREE.Shape | null {
+  const hw = part.widthMm * 0.5;
+  const hh = part.heightMm * 0.5;
+  const cleaned: [number, number][] = [];
+  for (const [px, py] of part.outerRing) {
+    const cx = px - hw;
+    const cy = py - hh;
+    const prev = cleaned[cleaned.length - 1];
+    if (!prev || Math.hypot(cx - prev[0], cy - prev[1]) > 0.03) {
+      cleaned.push([cx, cy]);
+    }
+  }
+  if (
+    cleaned.length > 2 &&
+    Math.hypot(cleaned[0][0] - cleaned[cleaned.length - 1][0], cleaned[0][1] - cleaned[cleaned.length - 1][1]) < 0.03
+  ) {
+    cleaned.pop();
+  }
+  if (cleaned.length < 3) return null;
+
+  const shape = new THREE.Shape();
+  shape.moveTo(cleaned[0][0], cleaned[0][1]);
+  for (let i = 1; i < cleaned.length; i++) {
+    shape.lineTo(cleaned[i][0], cleaned[i][1]);
+  }
+  shape.closePath();
+
+  // Add circular through-cutout holes (e.g., Stool finger-handle hole) as true extruded holes!
+  for (const feat of part.features) {
+    if (
+      feat.role === "cutout" &&
+      feat.kind === "circle" &&
+      feat.cx !== undefined &&
+      feat.cy !== undefined &&
+      feat.diamMm &&
+      feat.diamMm > 1
+    ) {
+      const hole = new THREE.Path();
+      hole.absarc(feat.cx - hw, feat.cy - hh, feat.diamMm * 0.5, 0, Math.PI * 2, true);
+      shape.holes.push(hole);
+    }
+  }
+  return shape;
+}
+
+/** Add carved dados, rabbets, 32mm shelf-pin holes, and through-kerf slits onto an extruded panel mesh! */
+function attachPartFeatureMeshes(part: PlywoodPart, parent: THREE.Object3D, thick: number): void {
+  if (part.features.length === 0) return;
+  const hw = part.widthMm * 0.5;
+  const hh = part.heightMm * 0.5;
+  const topZ = thick * 0.5;
+
+  const dadoMat = new THREE.MeshStandardMaterial({
+    color: 0x3b2210,
+    roughness: 0.88,
+    metalness: 0.02,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+  });
+  const pinMat = new THREE.MeshStandardMaterial({
+    color: 0x1a0e06,
+    roughness: 0.92,
+    metalness: 0.0,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+  });
+  const kerfMat = new THREE.MeshStandardMaterial({
+    color: 0x0b0f17,
+    roughness: 0.95,
+    metalness: 0.0,
+  });
+  const vGrooveMat = new THREE.MeshBasicMaterial({ color: 0xf472b6 });
+
+  for (const feat of part.features) {
+    const zSign = feat.backFace ? -1 : 1;
+    if (feat.kind === "rect" && feat.cx !== undefined && feat.cy !== undefined && feat.wMm && feat.hMm) {
+      // Stopped dado, back rabbet, or Shaker panel pocket on front (+Z) or back (-Z) face
+      const g = new THREE.BoxGeometry(feat.wMm, feat.hMm, 0.4);
+      const m = new THREE.Mesh(g, dadoMat);
+      m.position.set(feat.cx - hw, feat.cy - hh, zSign * (topZ + 0.06));
+      parent.add(m);
+    } else if (
+      feat.kind === "circle" &&
+      feat.role !== "cutout" &&
+      feat.cx !== undefined &&
+      feat.cy !== undefined &&
+      feat.diamMm
+    ) {
+      // 32mm shelf-pin bore, pull hole, or 35mm Euro cup hinge bore
+      const g = new THREE.CylinderGeometry(feat.diamMm * 0.5, feat.diamMm * 0.5, 0.45, feat.diamMm > 15 ? 28 : 16);
+      g.rotateX(Math.PI / 2);
+      const m = new THREE.Mesh(g, pinMat);
+      m.position.set(feat.cx - hw, feat.cy - hh, zSign * (topZ + 0.08));
+      parent.add(m);
+    } else if (feat.kind === "polyline" && feat.points && feat.points.length >= 2) {
+      // Living-hinge kerf through-slits or V-groove channels
+      const slitW = feat.role === "vcarve" ? 1.8 : 1.4;
+      const slitH = feat.role === "vcarve" ? 0.5 : thick + 0.5;
+      const mat = feat.role === "vcarve" ? vGrooveMat : kerfMat;
+      const zPos = feat.role === "vcarve" ? topZ + 0.12 : 0;
+
+      for (let i = 0; i < feat.points.length - 1; i++) {
+        const [x0, y0] = feat.points[i];
+        const [x1, y1] = feat.points[i + 1];
+        const dx = x1 - x0;
+        const dy = y1 - y0;
+        const len = Math.hypot(dx, dy);
+        if (len < 0.2) continue;
+        const segGeo = new THREE.BoxGeometry(len + slitW * 0.3, slitW, slitH);
+        const segMesh = new THREE.Mesh(segGeo, mat);
+        segMesh.position.set((x0 + x1) * 0.5 - hw, (y0 + y1) * 0.5 - hh, zPos);
+        segMesh.rotation.z = Math.atan2(dy, dx);
+        parent.add(segMesh);
+      }
+    }
+  }
+}
+
+/** Build an interactive 90° V-Groove Mitre-Fold box that smoothly unfolds flat as Explode moves 0 -> 1! */
+function buildVFoldGroup(
+  meta: VFold3DMeta,
+  explodeAmount: number,
+  birchTex: THREE.CanvasTexture,
+  edgeTex: THREE.CanvasTexture
+): THREE.Group {
+  const { W, D, H, t } = meta;
+  const foldRad = (1 - explodeAmount) * (Math.PI * 0.5);
+  const root = new THREE.Group();
+
+  const makePanelMesh = (pw: number, pd: number, tintHex: string) => {
+    const tint = new THREE.Color(tintHex);
+    const faceMat = new THREE.MeshStandardMaterial({
+      map: birchTex,
+      color: tint.clone().lerp(new THREE.Color(0xffffff), 0.3),
+      roughness: 0.62,
+      metalness: 0.02,
+    });
+    const edgeMat = new THREE.MeshStandardMaterial({
+      map: edgeTex,
+      color: tint.clone().multiplyScalar(0.88),
+      roughness: 0.72,
+      metalness: 0.02,
+    });
+    const shape = new THREE.Shape();
+    shape.moveTo(-pw * 0.5, -pd * 0.5);
+    shape.lineTo(pw * 0.5, -pd * 0.5);
+    shape.lineTo(pw * 0.5, pd * 0.5);
+    shape.lineTo(-pw * 0.5, pd * 0.5);
+    shape.closePath();
+    const geo = new THREE.ExtrudeGeometry(shape, { depth: t, bevelEnabled: false });
+    geo.translate(0, 0, -t * 0.5);
+    const mesh = new THREE.Mesh(geo, [faceMat, edgeMat]);
+    const edges = new THREE.LineSegments(
+      new THREE.EdgesGeometry(geo, 22),
+      new THREE.LineBasicMaterial({ color: 0x3b2a1a, transparent: true, opacity: 0.5 })
+    );
+    mesh.add(edges);
+    return mesh;
+  };
+
+  // Base panel on Z = t/2
+  const base = makePanelMesh(W, D, "#deb887");
+  base.position.set(0, 0, t * 0.5);
+  root.add(base);
+
+  const grooveMat = new THREE.MeshBasicMaterial({ color: 0xf472b6 });
+
+  // Front flap hinged along Y = -D/2 (outer bottom skin at Z = 0 -> folds UP into +Z!)
+  const frontPivot = new THREE.Group();
+  frontPivot.position.set(0, -D * 0.5, 0);
+  frontPivot.rotation.x = -foldRad;
+  const frontMesh = makePanelMesh(W, H, "#d6a874");
+  frontMesh.position.set(0, -H * 0.5, t * 0.5);
+  frontPivot.add(frontMesh);
+  root.add(frontPivot);
+
+  // Back flap hinged along Y = +D/2 (folds UP into +Z!)
+  const backPivot = new THREE.Group();
+  backPivot.position.set(0, D * 0.5, 0);
+  backPivot.rotation.x = foldRad;
+  const backMesh = makePanelMesh(W, H, "#d6a874");
+  backMesh.position.set(0, H * 0.5, t * 0.5);
+  backPivot.add(backMesh);
+  root.add(backPivot);
+
+  // Left flap hinged along X = -W/2 (folds UP into +Z!)
+  const leftPivot = new THREE.Group();
+  leftPivot.position.set(-W * 0.5, 0, 0);
+  leftPivot.rotation.y = foldRad;
+  const leftMesh = makePanelMesh(H, D, "#c99660");
+  leftMesh.position.set(-H * 0.5, 0, t * 0.5);
+  leftPivot.add(leftMesh);
+  root.add(leftPivot);
+
+  // Right flap hinged along X = +W/2 (folds UP into +Z!)
+  const rightPivot = new THREE.Group();
+  rightPivot.position.set(W * 0.5, 0, 0);
+  rightPivot.rotation.y = -foldRad;
+  const rightMesh = makePanelMesh(H, D, "#c99660");
+  rightMesh.position.set(H * 0.5, 0, t * 0.5);
+  rightPivot.add(rightMesh);
+  root.add(rightPivot);
+
+  // Glowing 90° V-groove hinge highlights along the 4 inner fold seams
+  const seamH1 = new THREE.Mesh(new THREE.BoxGeometry(W, 1.8, 1.2), grooveMat);
+  seamH1.position.set(0, -D * 0.5, t + 0.1);
+  const seamH2 = new THREE.Mesh(new THREE.BoxGeometry(W, 1.8, 1.2), grooveMat);
+  seamH2.position.set(0, D * 0.5, t + 0.1);
+  const seamV1 = new THREE.Mesh(new THREE.BoxGeometry(1.8, D, 1.2), grooveMat);
+  seamV1.position.set(-W * 0.5, 0, t + 0.1);
+  const seamV2 = new THREE.Mesh(new THREE.BoxGeometry(1.8, D, 1.2), grooveMat);
+  seamV2.position.set(W * 0.5, 0, t + 0.1);
+  root.add(seamH1, seamH2, seamV1, seamV2);
+
+  return root;
+}
+
+/**
+ * Build a real animated 3D Kerf-Bent Plywood Panel with recessed V-Grooves or Square Relief Kerfs!
+ * Dragging Bend (0 -> 1) smoothly curls the panel around the intact bottom veneer skin so you watch
+ * every V-groove / relief kerf physically close tight into a curved plywood corner!
+ */
+function buildKerfBendGroup(
+  meta: KerfBend3DMeta,
+  bendAmount: number,
+  birchTex: THREE.CanvasTexture,
+  edgeTex: THREE.CanvasTexture
+): THREE.Group {
+  const { W, H, t, skinMm, grooveDepthMm, bendAngleDeg, mode, grooveXs } = meta;
+  const root = new THREE.Group();
+  const sortedXs = grooveXs.slice().sort((a, b) => a - b);
+  const boundaries = [0, ...sortedXs, W];
+  const grooveCount = Math.max(1, sortedXs.length);
+  const totalBendRad = bendAmount * ((bendAngleDeg * Math.PI) / 180);
+  const stepAngleRad = totalBendRad / grooveCount;
+
+  const tint = new THREE.Color("#d6a874");
+  const faceMat = new THREE.MeshStandardMaterial({
+    map: birchTex,
+    color: tint.clone().lerp(new THREE.Color(0xffffff), 0.32),
+    roughness: 0.62,
+    metalness: 0.02,
+  });
+  const edgeMat = new THREE.MeshStandardMaterial({
+    map: edgeTex,
+    color: tint.clone().multiplyScalar(0.86),
+    roughness: 0.72,
+    metalness: 0.02,
+  });
+  const grooveWallMat = new THREE.MeshStandardMaterial({
+    color: 0x5c3718,
+    roughness: 0.85,
+    metalness: 0.02,
+  });
+
+  // Compute half-groove bevel/cutout width at the top (back face) so grooves visually open flat & close when bent!
+  const halfGrooveTop =
+    mode === "vGrooveBend"
+      ? Math.min(grooveDepthMm * Math.tan(((meta.vBitAngleDeg * 0.5) * Math.PI) / 180), 9)
+      : Math.min(meta.bitDiamMm * 0.5, 5);
+
+  // Chain hinged segments from left wing (x = 0) to right wing (x = W)
+  const chainStart = new THREE.Group();
+  chainStart.position.set(-W * 0.5, 0, 0);
+  root.add(chainStart);
+
+  let parentPivot: THREE.Group = chainStart;
+
+  for (let i = 0; i < boundaries.length - 1; i++) {
+    const segLen = Math.max(1.5, boundaries[i + 1] - boundaries[i]);
+    const hasLeftGroove = i > 0;
+    const hasRightGroove = i < boundaries.length - 2;
+    const gL = hasLeftGroove ? Math.min(halfGrooveTop, segLen * 0.36) : 0;
+    const gR = hasRightGroove ? Math.min(halfGrooveTop, segLen * 0.36) : 0;
+
+    // Cross-section profile in XZ plane (extruded along Y for full panel depth H!)
+    const prof = new THREE.Shape();
+    prof.moveTo(0, 0);
+    prof.lineTo(segLen, 0);
+    if (mode === "vGrooveBend" && hasRightGroove) {
+      prof.lineTo(segLen, skinMm);
+      prof.lineTo(segLen - gR, t);
+    } else if (mode === "flatGrooveBend" && hasRightGroove) {
+      prof.lineTo(segLen, skinMm);
+      prof.lineTo(segLen - gR, skinMm);
+      prof.lineTo(segLen - gR, t);
+    } else {
+      prof.lineTo(segLen, t);
+    }
+
+    if (mode === "vGrooveBend" && hasLeftGroove) {
+      prof.lineTo(gL, t);
+      prof.lineTo(0, skinMm);
+    } else if (mode === "flatGrooveBend" && hasLeftGroove) {
+      prof.lineTo(gL, t);
+      prof.lineTo(gL, skinMm);
+      prof.lineTo(0, skinMm);
+    } else {
+      prof.lineTo(0, t);
+    }
+    prof.closePath();
+
+    const geo = new THREE.ExtrudeGeometry(prof, { depth: H, bevelEnabled: false });
+    // ExtrudeGeometry extrudes along +Z; rotate +90° around X so profile (X, Z) stands upright and extrusion runs along Y!
+    geo.rotateX(Math.PI * 0.5);
+    geo.translate(0, H * 0.5, 0);
+
+    const mesh = new THREE.Mesh(geo, [edgeMat, faceMat]);
+    const edges = new THREE.LineSegments(
+      new THREE.EdgesGeometry(geo, 22),
+      new THREE.LineBasicMaterial({ color: 0x3b2a1a, transparent: true, opacity: 0.45 })
+    );
+    mesh.add(edges);
+    parentPivot.add(mesh);
+
+    // Highlight groove bottom seam for clarity
+    if (hasRightGroove && mode !== "through") {
+      const seam = new THREE.Mesh(new THREE.BoxGeometry(0.9, H, 0.9), grooveWallMat);
+      seam.position.set(segLen, 0, skinMm);
+      parentPivot.add(seam);
+    }
+
+    // Create next hinge pivot at the end of this segment (at intact bottom veneer Z = 0)
+    if (i < boundaries.length - 2) {
+      const nextPivot = new THREE.Group();
+      nextPivot.position.set(segLen, 0, 0);
+      // Negative rotation around Y curls the +X wing UPWARD into +Z, closing the top-side grooves!
+      nextPivot.rotation.y = -stepAngleRad;
+      parentPivot.add(nextPivot);
+      parentPivot = nextPivot;
+    }
+  }
+
+  return root;
+}
+
 export const Plywood3DPreview: React.FC<Plywood3DPreviewProps> = ({
-  solids,
+  parts,
+  builder,
+  thicknessMm,
+  vFoldMeta,
+  kerfMeta,
   explodeAmount,
   cameraTrigger,
 }) => {
@@ -73,6 +428,7 @@ export const Plywood3DPreview: React.FC<Plywood3DPreviewProps> = ({
     edgeTex: THREE.CanvasTexture;
     fitRadius: number;
     center: THREE.Vector3;
+    lastStructureKey: string;
   } | null>(null);
 
   // Initialize Three.js WebGL context once
@@ -103,19 +459,19 @@ export const Plywood3DPreview: React.FC<Plywood3DPreviewProps> = ({
     controls.target.set(0, 0, 60);
 
     // Studio 3-point lighting
-    const hemi = new THREE.HemisphereLight(0xf8fafc, 0x1e293b, 0.9);
+    const hemi = new THREE.HemisphereLight(0xf8fafc, 0x1e293b, 0.92);
     scene.add(hemi);
-    const keyLight = new THREE.DirectionalLight(0xfff7ed, 1.35);
+    const keyLight = new THREE.DirectionalLight(0xfff7ed, 1.38);
     keyLight.position.set(280, -260, 420);
     scene.add(keyLight);
-    const fillLight = new THREE.DirectionalLight(0x93c5fd, 0.55);
+    const fillLight = new THREE.DirectionalLight(0x93c5fd, 0.58);
     fillLight.position.set(-280, 220, 180);
     scene.add(fillLight);
 
     // Subtle workbench grid on Z = 0
-    const grid = new THREE.GridHelper(900, 36, 0x334155, 0x1b2433);
+    const grid = new THREE.GridHelper(1000, 40, 0x334155, 0x1b2433);
     grid.rotation.x = Math.PI / 2;
-    grid.position.z = -0.2;
+    grid.position.z = -0.25;
     scene.add(grid);
 
     const group = new THREE.Group();
@@ -134,6 +490,7 @@ export const Plywood3DPreview: React.FC<Plywood3DPreviewProps> = ({
       edgeTex,
       fitRadius: 200,
       center: new THREE.Vector3(0, 0, 60),
+      lastStructureKey: "",
     };
 
     let rafId = 0;
@@ -165,7 +522,7 @@ export const Plywood3DPreview: React.FC<Plywood3DPreviewProps> = ({
     };
   }, []);
 
-  // Rebuild meshes whenever solids or explodeAmount changes
+  // Rebuild real extruded 3D meshes whenever parts, builder, or explodeAmount changes
   useEffect(() => {
     const ctx = sceneRef.current;
     if (!ctx) return;
@@ -180,74 +537,100 @@ export const Plywood3DPreview: React.FC<Plywood3DPreviewProps> = ({
       });
     }
 
-    if (solids.length === 0) return;
-
-    // Compute assembly centroid for clean radial explosion
-    const centroid = new THREE.Vector3();
-    for (const s of solids) {
-      centroid.x += s.xMm;
-      centroid.y += s.yMm;
-      centroid.z += s.zMm;
-    }
-    centroid.divideScalar(solids.length);
-
+    ctx.edgeTex.repeat.set(1 / 48, 1 / Math.max(4, thicknessMm));
     const bbox = new THREE.Box3();
-    const explodeDist = explodeAmount * 75;
 
-    for (const s of solids) {
-      const tint = new THREE.Color(s.colorHex || "#d6a874");
-      const faceMat = new THREE.MeshStandardMaterial({
-        map: ctx.birchTex,
-        color: tint.clone().lerp(new THREE.Color(0xffffff), 0.35),
-        roughness: 0.62,
-        metalness: 0.02,
-      });
-      const edgeMat = new THREE.MeshStandardMaterial({
-        map: ctx.edgeTex,
-        color: tint.clone().multiplyScalar(0.88),
-        roughness: 0.72,
-        metalness: 0.02,
-      });
+    if (builder === "vFoldBox" && vFoldMeta) {
+      const vGroup = buildVFoldGroup(vFoldMeta, explodeAmount, ctx.birchTex, ctx.edgeTex);
+      ctx.group.add(vGroup);
+      bbox.expandByObject(vGroup);
+    } else if (builder === "kerfBend" && kerfMeta && (kerfMeta.mode !== "through" || explodeAmount > 0.01)) {
+      const kGroup = buildKerfBendGroup(kerfMeta, explodeAmount, ctx.birchTex, ctx.edgeTex);
+      ctx.group.add(kGroup);
+      bbox.expandByObject(kGroup);
+    } else {
+      const assembledParts = parts.filter((p) => p.assembly3d);
+      if (assembledParts.length === 0) return;
 
-      let geo: THREE.BufferGeometry;
-      let mat: THREE.Material | THREE.Material[];
-      if (s.kind === "cylinder") {
-        geo = new THREE.CylinderGeometry(s.widthMm * 0.5, s.widthMm * 0.5, s.heightMm, 40);
-        geo.rotateX(Math.PI / 2);
-        mat = [edgeMat, faceMat, faceMat];
-      } else {
-        geo = new THREE.BoxGeometry(s.widthMm, s.depthMm, s.heightMm);
-        // Determine thin axis so multi-ply stripe texture appears on cut edges!
-        const minDim = Math.min(s.widthMm, s.depthMm, s.heightMm);
-        if (s.heightMm <= minDim + 0.5) {
-          // Horizontal panel (Z is thin) -> +/-Z are faces, +/-X and +/-Y are ply edges
-          mat = [edgeMat, edgeMat, edgeMat, edgeMat, faceMat, faceMat];
-        } else if (s.widthMm <= minDim + 0.5) {
-          // Vertical YZ panel (X is thin) -> +/-X are faces
-          mat = [faceMat, faceMat, edgeMat, edgeMat, edgeMat, edgeMat];
-        } else {
-          // Vertical XZ panel (Y is thin) -> +/-Y are faces
-          mat = [edgeMat, edgeMat, faceMat, faceMat, edgeMat, edgeMat];
-        }
+      const centroid = new THREE.Vector3();
+      for (const p of assembledParts) {
+        centroid.x += p.assembly3d!.posMm[0];
+        centroid.y += p.assembly3d!.posMm[1];
+        centroid.z += p.assembly3d!.posMm[2];
       }
+      centroid.divideScalar(assembledParts.length);
 
-      const mesh = new THREE.Mesh(geo, mat);
-      const dir = new THREE.Vector3(s.xMm - centroid.x, s.yMm - centroid.y, s.zMm - centroid.z);
-      if (dir.lengthSq() > 1) dir.normalize();
-      mesh.position.set(
-        s.xMm + dir.x * explodeDist,
-        s.yMm + dir.y * explodeDist,
-        s.zMm + dir.z * explodeDist
-      );
+      const explodeDist = explodeAmount * 75;
 
-      // Crisp subtle CAD outlines
-      const edges = new THREE.LineSegments(
-        new THREE.EdgesGeometry(geo, 22),
-        new THREE.LineBasicMaterial({ color: 0x3b2a1a, transparent: true, opacity: 0.55 })
-      );
-      mesh.add(edges);
-      ctx.group.add(mesh);
-      bbox.expandByObject(mesh);
+      for (const part of assembledParts) {
+        const pose = part.assembly3d!;
+        const shape = buildPartShape(part);
+        if (!shape) continue;
+
+        const thick = Math.max(1.5, pose.thicknessMm);
+        const geo = new THREE.ExtrudeGeometry(shape, {
+          depth: thick,
+          bevelEnabled: false,
+          curveSegments: 10,
+        });
+        geo.translate(0, 0, -thick * 0.5);
+
+        const tint = new THREE.Color(pose.colorHex || "#d6a874");
+        const faceMat = new THREE.MeshStandardMaterial({
+          map: ctx.birchTex,
+          color: tint.clone().lerp(new THREE.Color(0xffffff), 0.34),
+          roughness: 0.62,
+          metalness: 0.02,
+        });
+        const edgeMat = new THREE.MeshStandardMaterial({
+          map: ctx.edgeTex,
+          color: tint.clone().multiplyScalar(0.86),
+          roughness: 0.72,
+          metalness: 0.02,
+        });
+
+        const partGroup = new THREE.Group();
+        const mesh = new THREE.Mesh(geo, [faceMat, edgeMat]);
+        partGroup.add(mesh);
+
+        // Crisp subtle CAD edge outlines (highlights every finger tooth, slot & dogbone!)
+        const edges = new THREE.LineSegments(
+          new THREE.EdgesGeometry(geo, 24),
+          new THREE.LineBasicMaterial({ color: 0x3b2a1a, transparent: true, opacity: 0.52 })
+        );
+        partGroup.add(edges);
+
+        // Attach machined internal features (dados, back rabbets, 32mm shelf pins, kerf slits)
+        attachPartFeatureMeshes(part, partGroup, thick);
+
+        let dir: THREE.Vector3;
+        if (pose.explodeDir) {
+          dir = new THREE.Vector3(pose.explodeDir[0], pose.explodeDir[1], pose.explodeDir[2]);
+        } else {
+          dir = new THREE.Vector3(
+            pose.posMm[0] - centroid.x,
+            pose.posMm[1] - centroid.y,
+            pose.posMm[2] - centroid.z
+          );
+          if (dir.lengthSq() > 1) dir.normalize();
+        }
+
+        partGroup.position.set(
+          pose.posMm[0] + dir.x * explodeDist,
+          pose.posMm[1] + dir.y * explodeDist,
+          pose.posMm[2] + dir.z * explodeDist
+        );
+        // ZYX Euler applies Rx first (stand panel upright into +Z), then Rz (spin around vertical world Z)!
+        partGroup.rotation.set(
+          THREE.MathUtils.degToRad(pose.rotDeg[0]),
+          THREE.MathUtils.degToRad(pose.rotDeg[1]),
+          THREE.MathUtils.degToRad(pose.rotDeg[2]),
+          "ZYX"
+        );
+
+        ctx.group.add(partGroup);
+        bbox.expandByObject(partGroup);
+      }
     }
 
     const sz = new THREE.Vector3();
@@ -255,23 +638,23 @@ export const Plywood3DPreview: React.FC<Plywood3DPreviewProps> = ({
     bbox.getSize(sz);
     bbox.getCenter(ctr);
     const radius = Math.max(60, Math.hypot(sz.x, sz.y, sz.z) * 0.5);
-    const prevR = ctx.fitRadius;
     ctx.fitRadius = radius;
     ctx.center.copy(ctr);
 
-    // Auto-frame cleanly when switching builders (size changes significantly)
-    if (Math.abs(radius - prevR) > prevR * 0.25 || prevR === 200) {
+    const structureKey = `${builder}:${parts.length}:${Math.round(parts[0]?.widthMm ?? 0)}:${Math.round(parts[0]?.heightMm ?? 0)}`;
+    if (structureKey !== ctx.lastStructureKey) {
+      ctx.lastStructureKey = structureKey;
       const dist = radius * 2.45;
       ctx.camera.position.set(ctr.x + dist * 0.72, ctr.y - dist * 0.72, ctr.z + dist * 0.56);
       ctx.controls.target.copy(ctr);
       ctx.controls.update();
     }
-  }, [solids, explodeAmount]);
+  }, [parts, builder, thicknessMm, vFoldMeta, kerfMeta, explodeAmount]);
 
   // Camera preset buttons
   useEffect(() => {
     const ctx = sceneRef.current;
-    if (!ctx || !cameraTrigger) return;
+    if (!ctx || !cameraTrigger || cameraTrigger.seq === 0) return;
     const d = ctx.fitRadius * 2.45;
     const c = ctx.center;
     if (cameraTrigger.preset === "top") {

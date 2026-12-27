@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { UI } from "../uiTheme";
 import { parseDxfToVectorShapes, parseSvgToVectorShapes, shapeToPolylineMm, VectorShape } from "../vectorSketch";
 import {
@@ -14,16 +14,28 @@ import { WoodworkingSendPayload } from "./woodworkingTypes";
 
 interface InlayStudioPageProps {
   vectorShapes: VectorShape[];
+  incomingSketchesSeq?: number;
   onImportShapes: (shapes: VectorShape[]) => void;
   onSendPayload: (payload: WoodworkingSendPayload) => void;
 }
 
 export const InlayStudioPage: React.FC<InlayStudioPageProps> = ({
   vectorShapes,
+  incomingSketchesSeq = 0,
   onImportShapes,
   onSendPayload,
 }) => {
-  const [cfg, setCfg] = useState<InlayConfig>(DEFAULT_INLAY_CONFIG);
+  const [cfg, setCfg] = useState<InlayConfig>(() => ({
+    ...DEFAULT_INLAY_CONFIG,
+    ...(incomingSketchesSeq > 0 ? { artSource: "sketches" as const } : {}),
+  }));
+  const lastSeqRef = useRef<number>(incomingSketchesSeq);
+  useEffect(() => {
+    if (incomingSketchesSeq > 0 && incomingSketchesSeq !== lastSeqRef.current) {
+      lastSeqRef.current = incomingSketchesSeq;
+      setCfg((c) => ({ ...c, artSource: "sketches" }));
+    }
+  }, [incomingSketchesSeq]);
   const [previewTab, setPreviewTab] = useState<"assembled" | "male">("assembled");
   // Interactive dry-fit cutaway slider: 0 = fully seated, 1 = lifted above pocket to inspect taper
   const [cutawayLift, setCutawayLift] = useState(0);

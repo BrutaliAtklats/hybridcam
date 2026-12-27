@@ -11,6 +11,10 @@ import {
 export type PlywoodBuilderKind =
   | "fingerBox"
   | "cabinet"
+  | "drawerBox"
+  | "shakerDoor"
+  | "frenchCleat"
+  | "tambourDoor"
   | "slottedFurniture"
   | "waffleSlicer"
   | "vFoldBox"
@@ -32,6 +36,21 @@ export interface PlywoodPartFeature {
   wMm?: number;
   hMm?: number;
   text?: string;
+  /** Render recessed feature on the opposite (-Z) local face in 3D preview (e.g. Shaker Door back-side Euro hinges) */
+  backFace?: boolean;
+}
+
+export interface PlywoodPart3DPose {
+  /** Center of the extruded part in 3D assembly coordinates (mm) */
+  posMm: [number, number, number];
+  /** Euler XYZ rotation in degrees mapping local XY part (Z = thickness) into 3D space */
+  rotDeg: [number, number, number];
+  /** Extrusion thickness along local Z (mm) */
+  thicknessMm: number;
+  /** Wood tint hex */
+  colorHex: string;
+  /** Optional unit explode vector when Explode slider moves 0 -> 1 */
+  explodeDir?: [number, number, number];
 }
 
 export interface PlywoodPart {
@@ -42,6 +61,8 @@ export interface PlywoodPart {
   /** Closed CCW outer contour in local part coordinates (0..widthMm, 0..heightMm) */
   outerRing: [number, number][];
   features: PlywoodPartFeature[];
+  /** Exact 3D assembled pose for the real extruded WebGL preview */
+  assembly3d?: PlywoodPart3DPose;
 }
 
 export interface PlywoodConfig {
@@ -78,11 +99,33 @@ export interface PlywoodConfig {
   // V-Fold mitre box
   vFoldSkinMm: number;
   // Kerf bend / living hinge
-  kerfPattern: "straight" | "wave" | "honeycomb";
+  kerfPattern: "vGrooveBend" | "flatGrooveBend" | "straight" | "wave" | "honeycomb";
   kerfBendZoneMm: number;
   kerfBendRadiusMm: number;
+  kerfBendAngleDeg: number;
+  kerfSkinMm: number;
+  kerfVBitAngleDeg: 15 | 20 | 30 | 45 | 60 | 90;
+  kerfAutoCalc: boolean;
   kerfSlitPitchMm: number;
   kerfBridgeMm: number;
+  // Drawer Box specific
+  drawerJoint: "rabbet" | "finger";
+  drawerBottomThickMm: number;
+  drawerUndermountNotches: boolean;
+  drawerPullSpacingMm: number;
+  // Shaker Door & 35mm Euro-Hinge specific
+  shakerStileWidthMm: number;
+  shakerPanelDepthMm: number;
+  shakerEuroHinges: boolean;
+  shakerHingeSide: "left" | "right";
+  shakerPullSpacingMm: number;
+  // French Cleat Wall & Tool Rack specific
+  cleatRackPreset: "drillHolster" | "clampRack" | "shopShelf";
+  cleatSlotCount: number;
+  // Tambour / Roll-Top Door specific
+  tambourSlatWidthMm: number;
+  tambourSlatCount: number;
+  tambourTrackRadiusMm: number;
 }
 
 export const DEFAULT_PLYWOOD_CONFIG: PlywoodConfig = {
@@ -113,18 +156,51 @@ export const DEFAULT_PLYWOOD_CONFIG: PlywoodConfig = {
   waffleRibsX: 4,
   waffleRibsY: 3,
   vFoldSkinMm: 0.4,
-  kerfPattern: "straight",
-  kerfBendZoneMm: 120,
-  kerfBendRadiusMm: 55,
-  kerfSlitPitchMm: 6,
+  kerfPattern: "vGrooveBend",
+  kerfBendZoneMm: 140,
+  kerfBendRadiusMm: 90,
+  kerfBendAngleDeg: 90,
+  kerfSkinMm: 1.5,
+  kerfVBitAngleDeg: 30,
+  kerfAutoCalc: true,
+  kerfSlitPitchMm: 8,
   kerfBridgeMm: 8,
+  drawerJoint: "rabbet",
+  drawerBottomThickMm: 6,
+  drawerUndermountNotches: true,
+  drawerPullSpacingMm: 128,
+  shakerStileWidthMm: 58,
+  shakerPanelDepthMm: 6.5,
+  shakerEuroHinges: true,
+  shakerHingeSide: "left",
+  shakerPullSpacingMm: 128,
+  cleatRackPreset: "drillHolster",
+  cleatSlotCount: 4,
+  tambourSlatWidthMm: 18,
+  tambourSlatCount: 14,
+  tambourTrackRadiusMm: 65,
 };
+
+export interface KerfBend3DMeta {
+  W: number;
+  H: number;
+  t: number;
+  skinMm: number;
+  grooveDepthMm: number;
+  bendAngleDeg: number;
+  bendRadiusMm: number;
+  mode: "vGrooveBend" | "flatGrooveBend" | "through";
+  vBitAngleDeg: number;
+  bitDiamMm: number;
+  grooveXs: number[];
+}
 
 export interface PlywoodBuildOutput {
   parts: PlywoodPart[];
   solids3d: SolidModelNode[];
   warnings: string[];
   cutListSummary: string;
+  kerfBend3dMeta?: KerfBend3DMeta;
 }
 
 function round2(n: number): number {
@@ -194,36 +270,61 @@ export function applyCornerReliefsToRing(
     if (cross < -0.5 && Math.abs(dot) < 0.5) {
       if (style === "dogbone") {
         // Bisector pointing into material (away from concave open void)
-        // Incoming unit is u1, outgoing unit is u2. Material lies to left of CCW boundary:
-        // left normal of u1 is (-u1y, u1x), left normal of u2 is (-u2y, u2x).
-        // Into-material corner diagonal is along (u1 - u2) normalized!
         const bx = u1x - u2x;
         const by = u1y - u2y;
         const bLen = Math.max(1e-6, Math.hypot(bx, by));
         const dx = bx / bLen;
         const dy = by / bLen;
-        // Center of relief circle lies at distance r from the corner so circle touches corner & overcuts
-        const cx = cur[0] + dx * r * 0.72;
-        const cy = cur[1] + dy * r * 0.72;
-        const baseAng = Math.atan2(dy, dx);
-        const segs = 5;
+        // Clamp relief radius so adjacent short edges never overlap or self-intersect
+        const maxR = Math.min(l1, l2) * 0.38;
+        const effR = Math.min(r, maxR);
+        if (effR < 0.4) {
+          out.push(cur);
+          continue;
+        }
+        // Center C = cur + (effR / sqrt(2)) * d; circle of radius effR clears corner cur
+        // and intersects incoming wall at P_in = cur - s*u1 and outgoing wall at P_out = cur + s*u2
+        // where s = (sqrt(0.75) - 0.5) * effR (~0.366025 * effR), producing a strictly non-self-intersecting arc!
+        const cDist = effR * Math.SQRT1_2;
+        const sOff = (Math.sqrt(0.75) - 0.5) * effR;
+        const cx = cur[0] + dx * cDist;
+        const cy = cur[1] + dy * cDist;
+        const inX = cur[0] - u1x * sOff;
+        const inY = cur[1] - u1y * sOff;
+        const outX = cur[0] + u2x * sOff;
+        const outY = cur[1] + u2y * sOff;
+        const angIn = Math.atan2(inY - cy, inX - cx);
+        const angOut = Math.atan2(outY - cy, outX - cx);
+        // Sweep CLOCKWISE (negative delta) around C through the wood side (d direction)
+        let dTheta = angOut - angIn;
+        while (dTheta >= 0) dTheta -= Math.PI * 2;
+        const segs = 6;
         for (let s = 0; s <= segs; s++) {
-          const ang = baseAng - Math.PI * 0.65 + (s / segs) * Math.PI * 1.3;
-          out.push([round2(cx + Math.cos(ang) * r * 0.52), round2(cy + Math.sin(ang) * r * 0.52)]);
+          const ang = angIn + (s / segs) * dTheta;
+          out.push([round2(cx + Math.cos(ang) * effR), round2(cy + Math.sin(ang) * effR)]);
         }
       } else if (style === "tbone") {
-        // Align overcut along the longer adjacent edge so the mating panel hides it
+        // Align overcut along the longer adjacent edge without self-touching vertex
         const alongPrev = l1 >= l2;
-        const dirX = alongPrev ? u1x : -u2x;
-        const dirY = alongPrev ? u1y : -u2y;
-        const ox = cur[0] + dirX * r;
-        const oy = cur[1] + dirY * r;
-        const perpX = -dirY;
-        const perpY = dirX;
-        out.push(cur);
-        out.push([round2(ox - perpX * r * 0.15), round2(oy - perpY * r * 0.15)]);
-        out.push([round2(ox + perpX * r * 0.15), round2(oy + perpY * r * 0.15)]);
-        out.push(cur);
+        const effR = Math.min(r, Math.min(l1, l2) * 0.36);
+        const halfGap = Math.max(0.25, effR * 0.14);
+        if (alongPrev) {
+          // Overcut extends along +u1 past corner cur
+          const ox = cur[0] + u1x * effR;
+          const oy = cur[1] + u1y * effR;
+          out.push([round2(cur[0] - u1x * halfGap), round2(cur[1] - u1y * halfGap)]);
+          out.push([round2(ox), round2(oy)]);
+          out.push([round2(ox + u2x * halfGap), round2(oy + u2y * halfGap)]);
+          out.push([round2(cur[0] + u2x * halfGap), round2(cur[1] + u2y * halfGap)]);
+        } else {
+          // Overcut extends along -u2 past corner cur
+          const ox = cur[0] - u2x * effR;
+          const oy = cur[1] - u2y * effR;
+          out.push([round2(cur[0] - u1x * halfGap), round2(cur[1] - u1y * halfGap)]);
+          out.push([round2(ox - u1x * halfGap), round2(oy - u1y * halfGap)]);
+          out.push([round2(ox), round2(oy)]);
+          out.push([round2(cur[0] + u2x * halfGap), round2(cur[1] + u2y * halfGap)]);
+        }
       } else {
         out.push(cur);
       }
@@ -392,24 +493,82 @@ function buildFingerBox(cfg: PlywoodConfig): PlywoodBuildOutput {
 
   const parts: PlywoodPart[] = [];
   const bottom = makeFingerPanelRing(innerW, innerD, t, fx, fy, { bottom: "out", right: "out", top: "out", left: "out" }, cfg.toleranceMm, cfg.dogboneStyle, cfg.bitDiamMm);
-  parts.push({ id: "box-bottom", label: "Bottom", widthMm: bottom.w, heightMm: bottom.h, outerRing: bottom.ring, features: [] });
+  parts.push({
+    id: "box-bottom",
+    label: "Bottom",
+    widthMm: bottom.w,
+    heightMm: bottom.h,
+    outerRing: bottom.ring,
+    features: [],
+    assembly3d: { posMm: [0, 0, t * 0.5], rotDeg: [0, 0, 0], thicknessMm: t, colorHex: "#d6a874", explodeDir: [0, 0, -0.9] },
+  });
 
   const front = makeFingerPanelRing(innerW, innerH, t, fx, fz, { bottom: "in", right: "out", top: topEdge, left: "out" }, cfg.toleranceMm, cfg.dogboneStyle, cfg.bitDiamMm);
-  parts.push({ id: "box-front", label: "Front", widthMm: front.w, heightMm: front.h, outerRing: front.ring, features: [] });
-  parts.push({ id: "box-back", label: "Back", widthMm: front.w, heightMm: front.h, outerRing: front.ring, features: [] });
+  parts.push({
+    id: "box-front",
+    label: "Front",
+    widthMm: front.w,
+    heightMm: front.h,
+    outerRing: front.ring,
+    features: [],
+    assembly3d: { posMm: [0, -D * 0.5 + t * 0.5, H * 0.5], rotDeg: [90, 0, 0], thicknessMm: t, colorHex: "#c99660", explodeDir: [0, -1, 0] },
+  });
+  parts.push({
+    id: "box-back",
+    label: "Back",
+    widthMm: front.w,
+    heightMm: front.h,
+    outerRing: front.ring,
+    features: [],
+    assembly3d: { posMm: [0, D * 0.5 - t * 0.5, H * 0.5], rotDeg: [90, 0, 0], thicknessMm: t, colorHex: "#c99660", explodeDir: [0, 1, 0] },
+  });
 
   const side = makeFingerPanelRing(innerD, innerH, t, fy, fz, { bottom: "in", right: "in", top: topEdge === "out" ? "in" : "flat", left: "in" }, cfg.toleranceMm, cfg.dogboneStyle, cfg.bitDiamMm);
-  parts.push({ id: "box-left", label: "Left Side", widthMm: side.w, heightMm: side.h, outerRing: side.ring, features: [] });
-  parts.push({ id: "box-right", label: "Right Side", widthMm: side.w, heightMm: side.h, outerRing: side.ring, features: [] });
+  parts.push({
+    id: "box-left",
+    label: "Left Side",
+    widthMm: side.w,
+    heightMm: side.h,
+    outerRing: side.ring,
+    features: [],
+    assembly3d: { posMm: [-W * 0.5 + t * 0.5, 0, H * 0.5], rotDeg: [90, 0, 90], thicknessMm: t, colorHex: "#b8844f", explodeDir: [-1, 0, 0] },
+  });
+  parts.push({
+    id: "box-right",
+    label: "Right Side",
+    widthMm: side.w,
+    heightMm: side.h,
+    outerRing: side.ring,
+    features: [],
+    assembly3d: { posMm: [W * 0.5 - t * 0.5, 0, H * 0.5], rotDeg: [90, 0, 90], thicknessMm: t, colorHex: "#b8844f", explodeDir: [1, 0, 0] },
+  });
 
   if (cfg.includeLid) {
     const lid = makeFingerPanelRing(innerW, innerD, t, fx, fy, { bottom: "in", right: "out", top: "in", left: "out" }, cfg.toleranceMm, cfg.dogboneStyle, cfg.bitDiamMm);
-    parts.push({ id: "box-lid", label: "Top Lid", widthMm: lid.w, heightMm: lid.h, outerRing: lid.ring, features: [] });
+    parts.push({
+      id: "box-lid",
+      label: "Top Lid",
+      widthMm: lid.w,
+      heightMm: lid.h,
+      outerRing: lid.ring,
+      features: [],
+      assembly3d: { posMm: [0, 0, H - t * 0.5], rotDeg: [0, 0, 0], thicknessMm: t, colorHex: "#deb887", explodeDir: [0, 0, 1.1] },
+    });
   }
 
-  for (let d = 0; d < Math.min(4, Math.max(0, cfg.dividerCount)); d++) {
+  const divCount = Math.min(4, Math.max(0, cfg.dividerCount));
+  for (let d = 0; d < divCount; d++) {
     const divRing = makeRectRing(innerD, innerH);
-    parts.push({ id: `box-div-${d + 1}`, label: `Divider ${d + 1}`, widthMm: innerD, heightMm: innerH, outerRing: divRing, features: [] });
+    const dx = -innerW * 0.5 + ((d + 1) / (divCount + 1)) * innerW;
+    parts.push({
+      id: `box-div-${d + 1}`,
+      label: `Divider ${d + 1}`,
+      widthMm: innerD,
+      heightMm: innerH,
+      outerRing: divRing,
+      features: [],
+      assembly3d: { posMm: [round2(dx), 0, t + innerH * 0.5], rotDeg: [90, 0, 90], thicknessMm: t, colorHex: "#e0be92", explodeDir: [0, 0, 0.7] },
+    });
   }
 
   const solids3d: SolidModelNode[] = [
@@ -540,25 +699,73 @@ function buildCabinetCarcass(cfg: PlywoodConfig): PlywoodBuildOutput {
       ring = applyCornerReliefsToRing(rawPts, cfg.dogboneStyle, cfg.bitDiamMm);
     }
 
-    return { id, label, widthMm: D, heightMm: H, outerRing: ring, features };
+    return {
+      id,
+      label,
+      widthMm: D,
+      heightMm: H,
+      outerRing: ring,
+      features,
+      assembly3d: {
+        posMm: [mirrorX ? W * 0.5 - t * 0.5 : -W * 0.5 + t * 0.5, 0, H * 0.5],
+        rotDeg: [90, 0, mirrorX ? -90 : 90],
+        thicknessMm: t,
+        colorHex: "#c99660",
+        explodeDir: [mirrorX ? 1 : -1, 0, 0],
+      },
+    };
   };
 
+  const shelfYShift = cfg.includeBackPanel ? -backT * 0.5 : 0;
   const parts: PlywoodPart[] = [
     makeSidePanel("cab-left", "Left Side", false),
     makeSidePanel("cab-right", "Right Side", true),
-    { id: "cab-top", label: "Top Panel", widthMm: shelfW, heightMm: shelfD, outerRing: makeRectRing(shelfW, shelfD), features: [] },
-    { id: "cab-bottom", label: "Bottom Panel", widthMm: shelfW, heightMm: shelfD, outerRing: makeRectRing(shelfW, shelfD), features: [] },
+    {
+      id: "cab-top",
+      label: "Top Panel",
+      widthMm: shelfW,
+      heightMm: shelfD,
+      outerRing: makeRectRing(shelfW, shelfD),
+      features: [],
+      assembly3d: { posMm: [0, shelfYShift, H - t * 0.5], rotDeg: [0, 0, 0], thicknessMm: t, colorHex: "#d6a874", explodeDir: [0, 0, 1] },
+    },
+    {
+      id: "cab-bottom",
+      label: "Bottom Panel",
+      widthMm: shelfW,
+      heightMm: shelfD,
+      outerRing: makeRectRing(shelfW, shelfD),
+      features: [],
+      assembly3d: { posMm: [0, shelfYShift, toeH + t * 0.5], rotDeg: [0, 0, 0], thicknessMm: t, colorHex: "#d6a874", explodeDir: [0, 0, -0.7] },
+    },
   ];
   const dadoWRef = t + cfg.toleranceMm;
   const clearBodyHRef = H - toeH - dadoWRef * 2;
   const actualShelves = clearBodyHRef > dadoWRef + 24 ? Math.min(cfg.shelfCount, Math.floor(clearBodyHRef / (dadoWRef + 24))) : 0;
   for (let s = 1; s <= actualShelves; s++) {
-    parts.push({ id: `cab-shelf-${s}`, label: `Shelf ${s}`, widthMm: shelfW, heightMm: shelfD, outerRing: makeRectRing(shelfW, shelfD), features: [] });
+    const sy = toeH + dadoWRef + (clearBodyHRef * s) / (actualShelves + 1);
+    parts.push({
+      id: `cab-shelf-${s}`,
+      label: `Shelf ${s}`,
+      widthMm: shelfW,
+      heightMm: shelfD,
+      outerRing: makeRectRing(shelfW, shelfD),
+      features: [],
+      assembly3d: { posMm: [0, shelfYShift, round2(sy)], rotDeg: [0, 0, 0], thicknessMm: t, colorHex: "#deb887", explodeDir: [0, -0.85, 0] },
+    });
   }
   if (cfg.includeBackPanel) {
     const bw = round2(W - 2 * (t - dadoD) - 1);
     const bh = round2(Math.max(40, H - toeH - 2 * (t - dadoD) - 1));
-    parts.push({ id: "cab-back", label: "Back Panel", widthMm: bw, heightMm: bh, outerRing: makeRectRing(bw, bh), features: [] });
+    parts.push({
+      id: "cab-back",
+      label: "Back Panel",
+      widthMm: bw,
+      heightMm: bh,
+      outerRing: makeRectRing(bw, bh),
+      features: [],
+      assembly3d: { posMm: [0, D * 0.5 - backT * 0.5, (toeH + H) * 0.5], rotDeg: [90, 0, 0], thicknessMm: backT, colorHex: "#b8844f", explodeDir: [0, 1, 0] },
+    });
   }
 
   const solids3d: SolidModelNode[] = [
@@ -627,8 +834,24 @@ function buildSlottedFurniture(cfg: PlywoodConfig): PlywoodBuildOutput {
       seatRing.push([round2(seatR + Math.cos(a) * seatR), round2(seatR + Math.sin(a) * seatR)]);
     }
     parts.push(
-      { id: "stool-leg-a", label: "Cross Leg A", widthMm: legW, heightMm: H, outerRing: legA, features: [] },
-      { id: "stool-leg-b", label: "Cross Leg B", widthMm: legW, heightMm: H, outerRing: legB, features: [] },
+      {
+        id: "stool-leg-a",
+        label: "Cross Leg A",
+        widthMm: legW,
+        heightMm: H,
+        outerRing: legA,
+        features: [],
+        assembly3d: { posMm: [0, 0, H * 0.5], rotDeg: [90, 0, 0], thicknessMm: t, colorHex: "#c99660", explodeDir: [0, -0.7, -0.35] },
+      },
+      {
+        id: "stool-leg-b",
+        label: "Cross Leg B",
+        widthMm: legW,
+        heightMm: H,
+        outerRing: legB,
+        features: [],
+        assembly3d: { posMm: [0, 0, H * 0.5], rotDeg: [90, 0, 90], thicknessMm: t, colorHex: "#b8844f", explodeDir: [0.7, 0, 0.45] },
+      },
       {
         id: "stool-seat",
         label: "Round Seat",
@@ -638,6 +861,7 @@ function buildSlottedFurniture(cfg: PlywoodConfig): PlywoodBuildOutput {
         features: [
           { name: "Finger Handle", role: "cutout", depthMm: t, kind: "circle", cx: round2(seatR), cy: round2(seatR), diamMm: 28 },
         ],
+        assembly3d: { posMm: [0, 0, H + t * 0.5], rotDeg: [0, 0, 0], thicknessMm: t, colorHex: "#deb887", explodeDir: [0, 0, 1.1] },
       }
     );
     solids3d.push(
@@ -646,16 +870,16 @@ function buildSlottedFurniture(cfg: PlywoodConfig): PlywoodBuildOutput {
       { id: "st3d-seat", name: "Seat", kind: "cylinder", boolOp: "union", visible: true, xMm: 0, yMm: 0, zMm: H + t * 0.5, widthMm: seatR * 2, depthMm: seatR * 2, heightMm: t, rotXDeg: 0, rotYDeg: 0, rotZDeg: 0, bevelMm: 2, colorHex: "#deb887" }
     );
   } else if (cfg.furniturePreset === "laptopStand") {
-    // Two angled cheek sides + two cross-braces
+    // Two angled cheek sides with front retention lip (clean non-self-intersecting CCW silhouette)
+    const lipW = Math.min(D * 0.14, Math.max(12, t * 1.2));
     const cheekPts: [number, number][] = [
       [0, 0],
       [round2(D), 0],
       [round2(D), round2(H)],
-      [round2(D * 0.85), round2(H)],
-      [0, round2(H * 0.35)],
-      [0, round2(H * 0.48)],
-      [round2(t * 1.4), round2(H * 0.48)],
-      [round2(t * 1.4), round2(H * 0.25)],
+      [round2(D * 0.86), round2(H)],
+      [round2(lipW), round2(H * 0.34)],
+      [round2(lipW), round2(H * 0.46)],
+      [0, round2(H * 0.46)],
     ];
     const cheekRing = applyCornerReliefsToRing(cheekPts, cfg.dogboneStyle, cfg.bitDiamMm);
     const braceRing = makeSlottedRectRing(
@@ -668,11 +892,44 @@ function buildSlottedFurniture(cfg: PlywoodConfig): PlywoodBuildOutput {
       cfg.dogboneStyle,
       cfg.bitDiamMm
     );
+    const braceH = Math.max(36, H * 0.45);
     parts.push(
-      { id: "stand-left", label: "Left Cheek", widthMm: D, heightMm: H, outerRing: cheekRing, features: [] },
-      { id: "stand-right", label: "Right Cheek", widthMm: D, heightMm: H, outerRing: cheekRing, features: [] },
-      { id: "stand-brace-1", label: "Front Cross Brace", widthMm: W, heightMm: Math.max(36, H * 0.45), outerRing: braceRing, features: [] },
-      { id: "stand-brace-2", label: "Rear Cross Brace", widthMm: W, heightMm: Math.max(36, H * 0.45), outerRing: braceRing, features: [] }
+      {
+        id: "stand-left",
+        label: "Left Cheek",
+        widthMm: D,
+        heightMm: H,
+        outerRing: cheekRing,
+        features: [],
+        assembly3d: { posMm: [-W * 0.32, 0, H * 0.5], rotDeg: [90, 0, 90], thicknessMm: t, colorHex: "#c99660", explodeDir: [-1, 0, 0] },
+      },
+      {
+        id: "stand-right",
+        label: "Right Cheek",
+        widthMm: D,
+        heightMm: H,
+        outerRing: cheekRing,
+        features: [],
+        assembly3d: { posMm: [W * 0.32, 0, H * 0.5], rotDeg: [90, 0, 90], thicknessMm: t, colorHex: "#c99660", explodeDir: [1, 0, 0] },
+      },
+      {
+        id: "stand-brace-1",
+        label: "Front Cross Brace",
+        widthMm: W,
+        heightMm: braceH,
+        outerRing: braceRing,
+        features: [],
+        assembly3d: { posMm: [0, -D * 0.22, braceH * 0.5], rotDeg: [90, 0, 0], thicknessMm: t, colorHex: "#deb887", explodeDir: [0, -0.8, 0.5] },
+      },
+      {
+        id: "stand-brace-2",
+        label: "Rear Cross Brace",
+        widthMm: W,
+        heightMm: braceH,
+        outerRing: braceRing,
+        features: [],
+        assembly3d: { posMm: [0, D * 0.25, braceH * 0.5 + H * 0.16], rotDeg: [90, 0, 0], thicknessMm: t, colorHex: "#deb887", explodeDir: [0, 0.8, 0.5] },
+      }
     );
     solids3d.push(
       { id: "ls3d-l", name: "Left Cheek", kind: "box", boolOp: "union", visible: true, xMm: -W * 0.32, yMm: 0, zMm: H * 0.5, widthMm: t, depthMm: D, heightMm: H, rotXDeg: 0, rotYDeg: 0, rotZDeg: 0, bevelMm: 0, colorHex: "#c99660" },
@@ -703,11 +960,51 @@ function buildSlottedFurniture(cfg: PlywoodConfig): PlywoodBuildOutput {
       cfg.bitDiamMm
     );
     parts.push(
-      { id: "org-base", label: "Tray Base", widthMm: W + 10, heightMm: D + 10, outerRing: makeRectRing(W + 10, D + 10), features: [] },
-      { id: "org-x1", label: "X-Divider 1", widthMm: W, heightMm: H, outerRing: wallX, features: [] },
-      { id: "org-x2", label: "X-Divider 2", widthMm: W, heightMm: H, outerRing: wallX, features: [] },
-      { id: "org-y1", label: "Y-Divider 1", widthMm: D, heightMm: H, outerRing: wallY, features: [] },
-      { id: "org-y2", label: "Y-Divider 2", widthMm: D, heightMm: H, outerRing: wallY, features: [] }
+      {
+        id: "org-base",
+        label: "Tray Base",
+        widthMm: W + 10,
+        heightMm: D + 10,
+        outerRing: makeRectRing(W + 10, D + 10),
+        features: [],
+        assembly3d: { posMm: [0, 0, t * 0.5], rotDeg: [0, 0, 0], thicknessMm: t, colorHex: "#d6a874", explodeDir: [0, 0, -0.9] },
+      },
+      {
+        id: "org-x1",
+        label: "X-Divider 1",
+        widthMm: W,
+        heightMm: H,
+        outerRing: wallX,
+        features: [],
+        assembly3d: { posMm: [0, -D * 0.17, t + H * 0.5], rotDeg: [90, 0, 0], thicknessMm: t, colorHex: "#c99660", explodeDir: [0, -0.7, 0.2] },
+      },
+      {
+        id: "org-x2",
+        label: "X-Divider 2",
+        widthMm: W,
+        heightMm: H,
+        outerRing: wallX,
+        features: [],
+        assembly3d: { posMm: [0, D * 0.17, t + H * 0.5], rotDeg: [90, 0, 0], thicknessMm: t, colorHex: "#c99660", explodeDir: [0, 0.7, 0.2] },
+      },
+      {
+        id: "org-y1",
+        label: "Y-Divider 1",
+        widthMm: D,
+        heightMm: H,
+        outerRing: wallY,
+        features: [],
+        assembly3d: { posMm: [-W * 0.17, 0, t + H * 0.5], rotDeg: [90, 0, 90], thicknessMm: t, colorHex: "#b8844f", explodeDir: [-0.5, 0, 0.9] },
+      },
+      {
+        id: "org-y2",
+        label: "Y-Divider 2",
+        widthMm: D,
+        heightMm: H,
+        outerRing: wallY,
+        features: [],
+        assembly3d: { posMm: [W * 0.17, 0, t + H * 0.5], rotDeg: [90, 0, 90], thicknessMm: t, colorHex: "#b8844f", explodeDir: [0.5, 0, 0.9] },
+      }
     );
     solids3d.push(
       { id: "org3d-base", name: "Base", kind: "box", boolOp: "union", visible: true, xMm: 0, yMm: 0, zMm: t * 0.5, widthMm: W + 10, depthMm: D + 10, heightMm: t, rotXDeg: 0, rotYDeg: 0, rotZDeg: 0, bevelMm: 0, colorHex: "#d6a874" },
@@ -770,7 +1067,21 @@ function buildWaffleSlicer(cfg: PlywoodConfig, existingSolids: SolidModelNode[])
     const ribH = profileH(0.5, v);
     const slots = xPositions.map((xp) => ({ side: "top" as const, posX: xp, slotW, slotD: round2(ribH * 0.5) }));
     const ring = makeSlottedRectRing(W, ribH, slots, cfg.dogboneStyle, cfg.bitDiamMm);
-    parts.push({ id: `waffle-x-${yi + 1}`, label: `X${yi + 1}`, widthMm: W, heightMm: ribH, outerRing: ring, features: [] });
+    parts.push({
+      id: `waffle-x-${yi + 1}`,
+      label: `X${yi + 1}`,
+      widthMm: W,
+      heightMm: ribH,
+      outerRing: ring,
+      features: [],
+      assembly3d: {
+        posMm: [0, round2(ypos - D * 0.5), round2(ribH * 0.5)],
+        rotDeg: [90, 0, 0],
+        thicknessMm: t,
+        colorHex: "#c99660",
+        explodeDir: [0, (ypos - D * 0.5) / Math.max(1, D * 0.5), -0.25],
+      },
+    });
     solids3d.push({
       id: `waf3d-x-${yi + 1}`, name: `Rib X${yi + 1}`, kind: "box", boolOp: "union", visible: true,
       xMm: 0, yMm: round2(ypos - D * 0.5), zMm: round2(ribH * 0.5), widthMm: W, depthMm: t, heightMm: ribH,
@@ -783,7 +1094,21 @@ function buildWaffleSlicer(cfg: PlywoodConfig, existingSolids: SolidModelNode[])
     const ribH = profileH(u, 0.5);
     const slots = yPositions.map((yp) => ({ side: "bottom" as const, posX: yp, slotW, slotD: round2(ribH * 0.5) }));
     const ring = makeSlottedRectRing(D, ribH, slots, cfg.dogboneStyle, cfg.bitDiamMm);
-    parts.push({ id: `waffle-y-${xi + 1}`, label: `Y${xi + 1}`, widthMm: D, heightMm: ribH, outerRing: ring, features: [] });
+    parts.push({
+      id: `waffle-y-${xi + 1}`,
+      label: `Y${xi + 1}`,
+      widthMm: D,
+      heightMm: ribH,
+      outerRing: ring,
+      features: [],
+      assembly3d: {
+        posMm: [round2(xpos - W * 0.5), 0, round2(ribH * 0.5)],
+        rotDeg: [90, 0, 90],
+        thicknessMm: t,
+        colorHex: "#b8844f",
+        explodeDir: [(xpos - W * 0.5) / Math.max(1, W * 0.5), 0, 0.95],
+      },
+    });
     solids3d.push({
       id: `waf3d-y-${xi + 1}`, name: `Rib Y${xi + 1}`, kind: "box", boolOp: "union", visible: true,
       xMm: round2(xpos - W * 0.5), yMm: 0, zMm: round2(ribH * 0.5), widthMm: t, depthMm: D, heightMm: ribH,
@@ -853,20 +1178,122 @@ function buildVFoldBox(cfg: PlywoodConfig): PlywoodBuildOutput {
   };
 }
 
-/** Generate Kerf Bending / Living Hinge Panel */
+/** Generate Kerf Bending (Back-Side V-Groove Bit, Back-Side Relief Grooves, or Through Living Hinge) */
 function buildKerfBendPanel(cfg: PlywoodConfig): PlywoodBuildOutput {
   const t = Math.max(2, cfg.thicknessMm);
   const W = Math.max(80, cfg.boxWidthMm);
   const H = Math.max(60, cfg.boxDepthMm);
+  const bendAngleDeg = Math.max(15, Math.min(220, cfg.kerfBendAngleDeg));
+  const bendRad = (bendAngleDeg * Math.PI) / 180;
+  const targetR = Math.max(20, cfg.kerfBendRadiusMm);
+  const skinMm = Math.max(0.5, Math.min(t * 0.45, cfg.kerfSkinMm));
+  const grooveDepthMm = round2(Math.max(1, t - skinMm));
+  const features: PlywoodPartFeature[] = [];
+  const grooveXs: number[] = [];
+  const warnings: string[] = [];
+
+  if (cfg.kerfPattern === "vGrooveBend" || cfg.kerfPattern === "flatGrooveBend") {
+    // Partial-depth back-side kerf-bending grooves leaving an intact seamless front veneer skin!
+    const isV = cfg.kerfPattern === "vGrooveBend";
+    const arcLen = targetR * bendRad;
+    let grooveCount: number;
+    let pitch: number;
+    let topGrooveW: number;
+
+    if (isV) {
+      const halfPhi = ((cfg.kerfVBitAngleDeg * 0.5) * Math.PI) / 180;
+      topGrooveW = round2(2 * grooveDepthMm * Math.tan(halfPhi));
+      const anglePerGrooveDeg = cfg.kerfVBitAngleDeg;
+      if (cfg.kerfAutoCalc) {
+        grooveCount = Math.max(2, Math.round(bendAngleDeg / anglePerGrooveDeg));
+        pitch = round2(Math.max(topGrooveW + 1.5, arcLen / grooveCount));
+      } else {
+        pitch = Math.max(topGrooveW + 1.0, cfg.kerfSlitPitchMm);
+        const zone = Math.min(W - 24, Math.max(20, cfg.kerfBendZoneMm));
+        grooveCount = Math.max(2, Math.floor(zone / pitch) + 1);
+      }
+    } else {
+      topGrooveW = Math.max(2.0, cfg.bitDiamMm);
+      const anglePerGrooveRad = 2 * Math.atan((topGrooveW * 0.5) / Math.max(1, grooveDepthMm));
+      if (cfg.kerfAutoCalc) {
+        grooveCount = Math.max(3, Math.ceil(bendRad / Math.max(0.02, anglePerGrooveRad)));
+        pitch = round2(Math.max(topGrooveW + 1.8, arcLen / grooveCount));
+      } else {
+        pitch = Math.max(topGrooveW + 1.2, cfg.kerfSlitPitchMm);
+        const zone = Math.min(W - 24, Math.max(20, cfg.kerfBendZoneMm));
+        grooveCount = Math.max(2, Math.floor(zone / pitch) + 1);
+      }
+    }
+
+    const totalZone = (grooveCount - 1) * pitch;
+    const clampedZone = Math.min(W - 24, totalZone);
+    const effPitch = grooveCount > 1 ? clampedZone / (grooveCount - 1) : 0;
+    const xStart = (W - clampedZone) * 0.5;
+
+    for (let i = 0; i < grooveCount; i++) {
+      const x = round2(xStart + i * effPitch);
+      grooveXs.push(x);
+      features.push({
+        name: isV ? `V-Kerf ${i + 1} (${cfg.kerfVBitAngleDeg}°)` : `Relief Kerf ${i + 1}`,
+        role: isV ? "vcarve" : "carve",
+        depthMm: grooveDepthMm,
+        kind: "polyline",
+        points: [[x, 0], [x, round2(H)]],
+      });
+    }
+
+    if (totalZone > W - 24) {
+      warnings.push(`Bend zone (${round2(totalZone)} mm) exceeds panel width (${W} mm) — increase Panel W to ≥ ${Math.ceil(totalZone + 40)} mm for full ${bendAngleDeg}° curve.`);
+    }
+    if (cfg.grainAxis === "X") {
+      warnings.push("Grain Tip: Grooves run along Y — set Face Grain = Y so the intact front veneer bends cleanly without cracking.");
+    }
+
+    return {
+      parts: [
+        {
+          id: "kerf-panel",
+          label: isV ? `V-Groove Kerf Panel (${cfg.kerfVBitAngleDeg}°)` : "Relief Kerf Panel",
+          widthMm: W,
+          heightMm: H,
+          outerRing: makeRectRing(W, H),
+          features,
+          assembly3d: { posMm: [0, 0, t * 0.5], rotDeg: [0, 0, 0], thicknessMm: t, colorHex: "#d6a874", explodeDir: [0, 0, 0] },
+        },
+      ],
+      solids3d: [
+        { id: "kerf3d-1", name: "Kerf Panel", kind: "box", boolOp: "union", visible: true, xMm: 0, yMm: 0, zMm: t * 0.5, widthMm: W, depthMm: H, heightMm: t, rotXDeg: 0, rotYDeg: 0, rotZDeg: 0, bevelMm: 0, colorHex: "#d6a874" },
+      ],
+      warnings,
+      cutListSummary: isV
+        ? `${grooveCount}× back-side ${cfg.kerfVBitAngleDeg}° V-grooves (${grooveDepthMm} mm deep · ${skinMm} mm skin · ${round2(effPitch)} mm pitch) → ${bendAngleDeg}° @ R${targetR} mm`
+        : `${grooveCount}× back-side relief kerfs (${grooveDepthMm} mm deep · ${skinMm} mm skin · ${round2(effPitch)} mm pitch) → ${bendAngleDeg}° @ R${targetR} mm`,
+      kerfBend3dMeta: {
+        W,
+        H,
+        t,
+        skinMm,
+        grooveDepthMm,
+        bendAngleDeg,
+        bendRadiusMm: targetR,
+        mode: isV ? "vGrooveBend" : "flatGrooveBend",
+        vBitAngleDeg: cfg.kerfVBitAngleDeg,
+        bitDiamMm: topGrooveW,
+        grooveXs,
+      },
+    };
+  }
+
+  // Through Living Hinge patterns (Straight / Wave / Honeycomb)
   const zoneW = Math.min(W - 20, Math.max(20, cfg.kerfBendZoneMm));
   const pitch = Math.max(cfg.bitDiamMm + 1.5, cfg.kerfSlitPitchMm);
   const bridge = Math.max(3, cfg.kerfBridgeMm);
   const xStart = (W - zoneW) * 0.5;
   const cols = Math.max(3, Math.floor(zoneW / pitch));
-  const features: PlywoodPartFeature[] = [];
 
   for (let c = 0; c <= cols; c++) {
     const x = round2(xStart + c * pitch);
+    grooveXs.push(x);
     const isEven = c % 2 === 0;
     if (cfg.kerfPattern === "straight") {
       if (isEven) {
@@ -897,7 +1324,6 @@ function buildKerfBendPanel(cfg: PlywoodConfig): PlywoodBuildOutput {
       }
       features.push({ name: `Wave Kerf ${c + 1}`, role: "cutout", depthMm: t, kind: "polyline", points: wavePts });
     } else {
-      // Honeycomb staggered short slits
       const segLen = Math.max(12, H / 4 - bridge);
       const offset = isEven ? bridge * 0.5 : segLen * 0.5 + bridge;
       for (let y = offset; y + segLen < H - 2; y += segLen + bridge) {
@@ -912,23 +1338,44 @@ function buildKerfBendPanel(cfg: PlywoodConfig): PlywoodBuildOutput {
     }
   }
 
-  const warnings: string[] = [];
-  // Slits run vertically (along Y). Face grain MUST run parallel to slits (Y) to prevent snapping!
   if (cfg.grainAxis === "X") {
     warnings.push("Grain Warning: Slits run along Y while plywood face-grain is set to X. Rotate panel or set Grain = Y so the face veneer bends without snapping!");
   }
-  const bendArcLen = round2(Math.PI * 0.5 * cfg.kerfBendRadiusMm);
+  const bendArcLen = round2(bendRad * targetR);
   if (zoneW < bendArcLen * 0.8) {
-    warnings.push(`For a 90° bend at R=${cfg.kerfBendRadiusMm} mm, recommended flex zone width is ~${bendArcLen} mm (currently ${zoneW} mm).`);
+    warnings.push(`For a ${bendAngleDeg}° bend at R=${targetR} mm, recommended flex zone width is ~${bendArcLen} mm (currently ${zoneW} mm).`);
   }
 
   return {
-    parts: [{ id: "kerf-panel", label: "Flex Kerf Panel", widthMm: W, heightMm: H, outerRing: makeRectRing(W, H), features }],
+    parts: [
+      {
+        id: "kerf-panel",
+        label: "Flex Kerf Panel",
+        widthMm: W,
+        heightMm: H,
+        outerRing: makeRectRing(W, H),
+        features,
+        assembly3d: { posMm: [0, 0, t * 0.5], rotDeg: [0, 0, 0], thicknessMm: t, colorHex: "#d6a874", explodeDir: [0, 0, 0] },
+      },
+    ],
     solids3d: [
       { id: "kerf3d-1", name: "Flex Panel", kind: "box", boolOp: "union", visible: true, xMm: 0, yMm: 0, zMm: t * 0.5, widthMm: W, depthMm: H, heightMm: t, rotXDeg: 0, rotYDeg: 0, rotZDeg: 0, bevelMm: 0, colorHex: "#d6a874" },
     ],
     warnings,
-    cutListSummary: `1 ${cfg.kerfPattern} living-hinge panel (${W}×${H} mm) · ${features.length} kerf slits · pitch ${pitch} mm`,
+    cutListSummary: `1 ${cfg.kerfPattern} living-hinge panel (${W}×${H} mm) · ${features.length} through slits · pitch ${pitch} mm`,
+    kerfBend3dMeta: {
+      W,
+      H,
+      t,
+      skinMm: 0,
+      grooveDepthMm: t,
+      bendAngleDeg,
+      bendRadiusMm: targetR,
+      mode: "through",
+      vBitAngleDeg: 0,
+      bitDiamMm: cfg.bitDiamMm,
+      grooveXs,
+    },
   };
 }
 
@@ -966,8 +1413,30 @@ function buildToleranceTestComb(cfg: PlywoodConfig): PlywoodBuildOutput {
   const tabH = 38;
   return {
     parts: [
-      { id: "comb-gauge", label: "Fit Gauge Comb", widthMm: combW, heightMm: combH, outerRing: combRing, features },
-      { id: "comb-coupon", label: "Test Coupon", widthMm: tabW, heightMm: tabH, outerRing: makeRectRing(tabW, tabH), features: [] },
+      {
+        id: "comb-gauge",
+        label: "Fit Gauge Comb",
+        widthMm: combW,
+        heightMm: combH,
+        outerRing: combRing,
+        features,
+        assembly3d: { posMm: [0, 0, t * 0.5], rotDeg: [0, 0, 0], thicknessMm: t, colorHex: "#deb887", explodeDir: [0, 0, -0.3] },
+      },
+      {
+        id: "comb-coupon",
+        label: "Test Coupon",
+        widthMm: tabW,
+        heightMm: tabH,
+        outerRing: makeRectRing(tabW, tabH),
+        features: [],
+        assembly3d: {
+          posMm: [0, round2(combH * 0.5 - slotD * 0.5), round2(tabH * 0.5 + t * 0.1)],
+          rotDeg: [90, 0, 90],
+          thicknessMm: t,
+          colorHex: "#c99660",
+          explodeDir: [0, 0, 1.15],
+        },
+      },
     ],
     solids3d: [
       { id: "comb3d-1", name: "Fit Gauge", kind: "box", boolOp: "union", visible: true, xMm: 0, yMm: 0, zMm: t * 0.5, widthMm: combW, depthMm: combH, heightMm: t, rotXDeg: 0, rotYDeg: 0, rotZDeg: 0, bevelMm: 0, colorHex: "#deb887" },
@@ -977,12 +1446,462 @@ function buildToleranceTestComb(cfg: PlywoodConfig): PlywoodBuildOutput {
   };
 }
 
+/** Generate CNC Drawer Box with Bottom Groove Dado, Blum Undermount Slide Notches & Pull Holes */
+function buildDrawerBox(cfg: PlywoodConfig): PlywoodBuildOutput {
+  const t = Math.max(8, cfg.thicknessMm);
+  const W = Math.max(140, cfg.boxWidthMm);
+  const D = Math.max(140, cfg.boxDepthMm);
+  const H = Math.max(70, cfg.boxHeightMm);
+  const botT = Math.min(t * 0.55, Math.max(4, cfg.drawerBottomThickMm));
+  const dadoD = round2(Math.min(t * 0.5, 5.5));
+  const grooveW = round2(botT + cfg.toleranceMm);
+  const bottomInset = cfg.drawerUndermountNotches ? 13 : 10;
+  const grooveCy = round2(bottomInset + grooveW * 0.5);
+  const innerSpanW = round2(W - 2 * t + 2 * dadoD - cfg.toleranceMm);
+  const botW = round2(W - 2 * (t - dadoD) - 1);
+  const botD = round2(D - 2 * (t - dadoD) - 1);
+  const parts: PlywoodPart[] = [];
+
+  if (cfg.drawerJoint === "finger") {
+    const innerW = Math.max(40, W - 2 * t);
+    const innerD = Math.max(40, D - 2 * t);
+    const fz = Math.max(3, Math.round((H / 120) * 5) | 1);
+    const sideGeom = makeFingerPanelRing(innerD, H, t, 3, fz, { bottom: "flat", right: "in", top: "flat", left: "in" }, cfg.toleranceMm, cfg.dogboneStyle, cfg.bitDiamMm);
+    const fbGeom = makeFingerPanelRing(innerW, H, t, 3, fz, { bottom: "flat", right: "out", top: "flat", left: "out" }, cfg.toleranceMm, cfg.dogboneStyle, cfg.bitDiamMm);
+
+    const makeSideFeats = (lbl: string): PlywoodPartFeature[] => [
+      { name: `${lbl} Bottom Groove`, role: "carve", depthMm: dadoD, kind: "rect", cx: round2(sideGeom.w * 0.5), cy: grooveCy, wMm: round2(sideGeom.w - t), hMm: grooveW },
+    ];
+    const frontFeats: PlywoodPartFeature[] = [
+      { name: "Front Bottom Groove", role: "carve", depthMm: dadoD, kind: "rect", cx: round2(fbGeom.w * 0.5), cy: grooveCy, wMm: round2(fbGeom.w - t), hMm: grooveW },
+    ];
+    if (cfg.drawerPullSpacingMm > 0 && cfg.drawerPullSpacingMm < fbGeom.w - 40) {
+      frontFeats.push(
+        { name: "Pull Hole L", role: "carve", depthMm: t, kind: "circle", cx: round2(fbGeom.w * 0.5 - cfg.drawerPullSpacingMm * 0.5), cy: round2(H * 0.55), diamMm: 4.5 },
+        { name: "Pull Hole R", role: "carve", depthMm: t, kind: "circle", cx: round2(fbGeom.w * 0.5 + cfg.drawerPullSpacingMm * 0.5), cy: round2(H * 0.55), diamMm: 4.5 }
+      );
+    }
+    const backFeats: PlywoodPartFeature[] = [
+      { name: "Back Bottom Groove", role: "carve", depthMm: dadoD, kind: "rect", cx: round2(fbGeom.w * 0.5), cy: grooveCy, wMm: round2(fbGeom.w - t), hMm: grooveW },
+    ];
+    if (cfg.drawerUndermountNotches) {
+      backFeats.push(
+        { name: "Slide Hook Hole L", role: "carve", depthMm: 10, kind: "circle", cx: round2(t + 16), cy: round2(bottomInset + botT + 11), diamMm: 6.0 },
+        { name: "Slide Hook Hole R", role: "carve", depthMm: 10, kind: "circle", cx: round2(fbGeom.w - t - 16), cy: round2(bottomInset + botT + 11), diamMm: 6.0 }
+      );
+    }
+
+    parts.push(
+      { id: "drw-left", label: "Left Side", widthMm: sideGeom.w, heightMm: sideGeom.h, outerRing: sideGeom.ring, features: makeSideFeats("Left"), assembly3d: { posMm: [-W * 0.5 + t * 0.5, 0, H * 0.5], rotDeg: [90, 0, 90], thicknessMm: t, colorHex: "#c99660", explodeDir: [-1, 0, 0] } },
+      { id: "drw-right", label: "Right Side", widthMm: sideGeom.w, heightMm: sideGeom.h, outerRing: sideGeom.ring, features: makeSideFeats("Right"), assembly3d: { posMm: [W * 0.5 - t * 0.5, 0, H * 0.5], rotDeg: [90, 0, -90], thicknessMm: t, colorHex: "#c99660", explodeDir: [1, 0, 0] } },
+      { id: "drw-front", label: "Drawer Front", widthMm: fbGeom.w, heightMm: fbGeom.h, outerRing: fbGeom.ring, features: frontFeats, assembly3d: { posMm: [0, -D * 0.5 + t * 0.5, H * 0.5], rotDeg: [90, 0, 180], thicknessMm: t, colorHex: "#d6a874", explodeDir: [0, -1, 0] } },
+      { id: "drw-back", label: "Drawer Back", widthMm: fbGeom.w, heightMm: fbGeom.h, outerRing: fbGeom.ring, features: backFeats, assembly3d: { posMm: [0, D * 0.5 - t * 0.5, H * 0.5], rotDeg: [90, 0, 0], thicknessMm: t, colorHex: "#b8844f", explodeDir: [0, 1, 0] } }
+    );
+  } else {
+    // Rabbeted Drawer Box (fast CNC machining + optional Blum undermount rear slide notches!)
+    const rabbetW = round2(t + cfg.toleranceMm);
+    const makeSide = (id: string, label: string, mirrorX: boolean): PlywoodPart => ({
+      id,
+      label,
+      widthMm: D,
+      heightMm: H,
+      outerRing: makeRectRing(D, H),
+      features: [
+        { name: `${label} Front Rabbet`, role: "carve", depthMm: dadoD, kind: "rect", cx: round2(rabbetW * 0.5), cy: round2(H * 0.5), wMm: rabbetW, hMm: H },
+        { name: `${label} Rear Rabbet`, role: "carve", depthMm: dadoD, kind: "rect", cx: round2(D - rabbetW * 0.5), cy: round2(H * 0.5), wMm: rabbetW, hMm: H },
+        { name: `${label} Bottom Groove`, role: "carve", depthMm: dadoD, kind: "rect", cx: round2(D * 0.5), cy: grooveCy, wMm: round2(D - rabbetW * 2), hMm: grooveW },
+      ],
+      assembly3d: {
+        posMm: [mirrorX ? W * 0.5 - t * 0.5 : -W * 0.5 + t * 0.5, 0, H * 0.5],
+        rotDeg: [90, 0, mirrorX ? -90 : 90],
+        thicknessMm: t,
+        colorHex: "#c99660",
+        explodeDir: [mirrorX ? 1 : -1, 0, 0],
+      },
+    });
+
+    const frontFeats: PlywoodPartFeature[] = [
+      { name: "Front Bottom Groove", role: "carve", depthMm: dadoD, kind: "rect", cx: round2(innerSpanW * 0.5), cy: grooveCy, wMm: innerSpanW, hMm: grooveW },
+    ];
+    if (cfg.drawerPullSpacingMm > 0 && cfg.drawerPullSpacingMm < innerSpanW - 30) {
+      frontFeats.push(
+        { name: "Pull Hole L", role: "carve", depthMm: t, kind: "circle", cx: round2(innerSpanW * 0.5 - cfg.drawerPullSpacingMm * 0.5), cy: round2(H * 0.55), diamMm: 4.5 },
+        { name: "Pull Hole R", role: "carve", depthMm: t, kind: "circle", cx: round2(innerSpanW * 0.5 + cfg.drawerPullSpacingMm * 0.5), cy: round2(H * 0.55), diamMm: 4.5 }
+      );
+    }
+
+    // Back panel with optional Blum Tandem / Movento undermount slide rear notches!
+    let backRing = makeRectRing(innerSpanW, H);
+    const backFeats: PlywoodPartFeature[] = [
+      { name: "Back Bottom Groove", role: "carve", depthMm: dadoD, kind: "rect", cx: round2(innerSpanW * 0.5), cy: grooveCy, wMm: innerSpanW, hMm: grooveW },
+    ];
+    if (cfg.drawerUndermountNotches && innerSpanW > 90) {
+      const nw = Math.min(33, innerSpanW * 0.2);
+      const nh = bottomInset;
+      backRing = applyCornerReliefsToRing(
+        [
+          [round2(nw), 0],
+          [round2(innerSpanW - nw), 0],
+          [round2(innerSpanW - nw), round2(nh)],
+          [round2(innerSpanW), round2(nh)],
+          [round2(innerSpanW), round2(H)],
+          [0, round2(H)],
+          [0, round2(nh)],
+          [round2(nw), round2(nh)],
+        ],
+        cfg.dogboneStyle,
+        cfg.bitDiamMm
+      );
+      backFeats.push(
+        { name: "Undermount Hook L", role: "carve", depthMm: 10, kind: "circle", cx: round2(nw * 0.55), cy: round2(nh + botT + 11), diamMm: 6.0 },
+        { name: "Undermount Hook R", role: "carve", depthMm: 10, kind: "circle", cx: round2(innerSpanW - nw * 0.55), cy: round2(nh + botT + 11), diamMm: 6.0 }
+      );
+    }
+
+    parts.push(
+      makeSide("drw-left", "Left Side", false),
+      makeSide("drw-right", "Right Side", true),
+      { id: "drw-front", label: "Drawer Front", widthMm: innerSpanW, heightMm: H, outerRing: makeRectRing(innerSpanW, H), features: frontFeats, assembly3d: { posMm: [0, -D * 0.5 + t * 0.5, H * 0.5], rotDeg: [90, 0, 180], thicknessMm: t, colorHex: "#d6a874", explodeDir: [0, -1, 0] } },
+      { id: "drw-back", label: "Drawer Back", widthMm: innerSpanW, heightMm: H, outerRing: backRing, features: backFeats, assembly3d: { posMm: [0, D * 0.5 - t * 0.5, H * 0.5], rotDeg: [90, 0, 0], thicknessMm: t, colorHex: "#b8844f", explodeDir: [0, 1, 0] } }
+    );
+  }
+
+  parts.push({
+    id: "drw-bottom",
+    label: `Drawer Bottom (${botT}mm)`,
+    widthMm: botW,
+    heightMm: botD,
+    outerRing: makeRectRing(botW, botD),
+    features: [],
+    assembly3d: { posMm: [0, 0, round2(bottomInset + botT * 0.5)], rotDeg: [0, 0, 0], thicknessMm: botT, colorHex: "#e6c999", explodeDir: [0, 0, -0.9] },
+  });
+
+  return {
+    parts,
+    solids3d: [],
+    warnings: [],
+    cutListSummary: `5 drawer panels · ${W}×${D}×${H} mm · ${cfg.drawerJoint} joints · ${botT} mm bottom groove${cfg.drawerUndermountNotches ? " · Blum undermount notches" : ""}`,
+  };
+}
+
+/** Generate One-Piece CNC Shaker Cabinet Door with Stepped Center Panel + 35 mm Euro Cup-Hinge Boring */
+function buildShakerDoor(cfg: PlywoodConfig): PlywoodBuildOutput {
+  const t = Math.max(12, cfg.thicknessMm);
+  const W = Math.max(180, cfg.boxWidthMm);
+  const H = Math.max(220, cfg.boxHeightMm);
+  const stile = Math.max(30, Math.min(Math.min(W, H) * 0.32, cfg.shakerStileWidthMm));
+  const panelW = round2(W - stile * 2);
+  const panelH = round2(H - stile * 2);
+  const panelD = round2(Math.min(t - 5, Math.max(2, cfg.shakerPanelDepthMm)));
+  const features: PlywoodPartFeature[] = [];
+
+  // Front-face stepped Shaker center panel pocket (rendered on front face in 3D!)
+  features.push({
+    name: "Shaker Center Panel Pocket",
+    role: "carve",
+    depthMm: panelD,
+    kind: "rect",
+    cx: round2(W * 0.5),
+    cy: round2(H * 0.5),
+    wMm: panelW,
+    hMm: panelH,
+  });
+
+  // Back-face 35 mm European concealed cup hinges (22.5 mm center from edge + dual Ø3mm screw pilots!)
+  let hingeCount = 0;
+  if (cfg.shakerEuroHinges) {
+    const hingeX = cfg.shakerHingeSide === "left" ? 22.5 : round2(W - 22.5);
+    const pilotX = cfg.shakerHingeSide === "left" ? 32.0 : round2(W - 32.0);
+    const hingeInsetY = Math.min(100, H * 0.22);
+    const hingeYs = [round2(hingeInsetY), round2(H - hingeInsetY)];
+    if (H >= 900) hingeYs.splice(1, 0, round2(H * 0.5));
+    hingeCount = hingeYs.length;
+    hingeYs.forEach((hy, idx) => {
+      features.push(
+        { name: `Euro Cup Hinge ${idx + 1} (Ø35mm)`, role: "carve", depthMm: Math.min(t - 3, 12.5), kind: "circle", cx: hingeX, cy: hy, diamMm: 35.0, backFace: true },
+        { name: `Hinge ${idx + 1} Pilot A`, role: "carve", depthMm: 8, kind: "circle", cx: pilotX, cy: round2(hy - 22.5), diamMm: 3.0, backFace: true },
+        { name: `Hinge ${idx + 1} Pilot B`, role: "carve", depthMm: 8, kind: "circle", cx: pilotX, cy: round2(hy + 22.5), diamMm: 3.0, backFace: true }
+      );
+    });
+  }
+
+  // Handle pull holes on opposite side from hinges
+  if (cfg.shakerPullSpacingMm > 0 && cfg.shakerPullSpacingMm < H - stile * 2) {
+    const pullX = cfg.shakerHingeSide === "left" ? round2(W - stile * 0.5) : round2(stile * 0.5);
+    const pullCy = round2(Math.min(H * 0.4, stile + cfg.shakerPullSpacingMm * 0.5 + 24));
+    features.push(
+      { name: "Handle Pull Hole 1", role: "carve", depthMm: t, kind: "circle", cx: pullX, cy: round2(pullCy - cfg.shakerPullSpacingMm * 0.5), diamMm: 4.5 },
+      { name: "Handle Pull Hole 2", role: "carve", depthMm: t, kind: "circle", cx: pullX, cy: round2(pullCy + cfg.shakerPullSpacingMm * 0.5), diamMm: 4.5 }
+    );
+  }
+
+  const warnings: string[] = [];
+  if (cfg.shakerEuroHinges && t < 16) {
+    warnings.push(`35 mm Euro cup hinges normally need ≥ 16 mm door thickness (currently ${t} mm).`);
+  }
+
+  return {
+    parts: [
+      {
+        id: "shaker-door",
+        label: `Shaker Door (${W}×${H})`,
+        widthMm: W,
+        heightMm: H,
+        outerRing: makeRectRing(W, H),
+        features,
+        assembly3d: { posMm: [0, 0, H * 0.5], rotDeg: [90, 0, 0], thicknessMm: t, colorHex: "#d6a874", explodeDir: [0, 0, 0] },
+      },
+    ],
+    solids3d: [],
+    warnings,
+    cutListSummary: `1 Shaker door (${W}×${H}×${t} mm) · ${stile} mm rails/stiles · ${panelD} mm panel pocket${hingeCount ? ` · ${hingeCount}× 35 mm Euro hinges (${cfg.shakerHingeSide})` : ""}`,
+  };
+}
+
+/** Generate French Cleat Wall Strips & Hanging Tool Storage Rack (Drill Holster / Clamp Rack / Shop Shelf) */
+function buildFrenchCleat(cfg: PlywoodConfig): PlywoodBuildOutput {
+  const t = Math.max(12, cfg.thicknessMm);
+  const W = Math.max(220, cfg.boxWidthMm);
+  const D = Math.max(120, cfg.boxDepthMm);
+  const H = Math.max(140, cfg.boxHeightMm);
+  const slots = Math.max(2, Math.min(8, Math.round(cfg.cleatSlotCount)));
+  const dadoD = round2(Math.min(t * 0.45, 5.5));
+  const dadoW = round2(t + cfg.toleranceMm);
+  const cleatH = 65;
+  const parts: PlywoodPart[] = [];
+
+  // 1. Wall Cleat & Back Cleat Strips (cut 45° bevel on table saw or with 90° V-bit along centerline!)
+  parts.push(
+    {
+      id: "fc-wall-cleat",
+      label: "Wall Cleat (45°)",
+      widthMm: W,
+      heightMm: cleatH,
+      outerRing: makeRectRing(W, cleatH),
+      features: [
+        { name: "Mounting Screw L", role: "carve", depthMm: t, kind: "circle", cx: 36, cy: round2(cleatH * 0.5), diamMm: 5 },
+        { name: "Mounting Screw R", role: "carve", depthMm: t, kind: "circle", cx: round2(W - 36), cy: round2(cleatH * 0.5), diamMm: 5 },
+      ],
+      assembly3d: { posMm: [0, D * 0.5 + t * 0.5, H - cleatH * 0.5], rotDeg: [90, 0, 0], thicknessMm: t, colorHex: "#b8844f", explodeDir: [0, 1.2, 0.2] },
+    },
+    {
+      id: "fc-backplate",
+      label: "Rack Backplate",
+      widthMm: W,
+      heightMm: H,
+      outerRing: makeRectRing(W, H),
+      features: [
+        { name: "Top Shelf Dado", role: "carve", depthMm: dadoD, kind: "rect", cx: round2(W * 0.5), cy: round2(H - t * 0.5 - 12), wMm: round2(W - 12), hMm: dadoW },
+        { name: "Bottom Shelf Dado", role: "carve", depthMm: dadoD, kind: "rect", cx: round2(W * 0.5), cy: round2(t * 0.5 + 16), wMm: round2(W - 12), hMm: dadoW },
+      ],
+      assembly3d: { posMm: [0, D * 0.5 - t * 0.5, H * 0.5], rotDeg: [90, 0, 0], thicknessMm: t, colorHex: "#c99660", explodeDir: [0, 0.7, 0] },
+    }
+  );
+
+  // 2. Left & Right Gusset Sides
+  const sideRing = applyCornerReliefsToRing(
+    [
+      [0, 0],
+      [round2(D), 0],
+      [round2(D), round2(H)],
+      [round2(D * 0.25), round2(H)],
+      [0, round2(H * 0.55)],
+    ],
+    cfg.dogboneStyle,
+    cfg.bitDiamMm
+  );
+  parts.push(
+    {
+      id: "fc-side-l",
+      label: "Left Gusset",
+      widthMm: D,
+      heightMm: H,
+      outerRing: sideRing,
+      features: [],
+      assembly3d: { posMm: [-W * 0.5 + t * 0.5, 0, H * 0.5], rotDeg: [90, 0, 90], thicknessMm: t, colorHex: "#b8844f", explodeDir: [-1, 0, 0] },
+    },
+    {
+      id: "fc-side-r",
+      label: "Right Gusset",
+      widthMm: D,
+      heightMm: H,
+      outerRing: sideRing,
+      features: [],
+      assembly3d: { posMm: [W * 0.5 - t * 0.5, 0, H * 0.5], rotDeg: [90, 0, 90], thicknessMm: t, colorHex: "#b8844f", explodeDir: [1, 0, 0] },
+    }
+  );
+
+  // 3. Top Charging / Tool Deck
+  const shelfW = round2(W - 2 * t);
+  const shelfD = round2(D - t);
+  parts.push({
+    id: "fc-top-deck",
+    label: "Top Utility Shelf",
+    widthMm: shelfW,
+    heightMm: shelfD,
+    outerRing: makeRectRing(shelfW, shelfD),
+    features: [],
+    assembly3d: { posMm: [0, -t * 0.5, H - t * 0.5 - 12], rotDeg: [0, 0, 0], thicknessMm: t, colorHex: "#deb887", explodeDir: [0, 0, 0.9] },
+  });
+
+  // 4. Lower Tool-Holding Plate (slotted for cordless drills or clamps, or solid shelf!)
+  let lowerRing = makeRectRing(shelfW, shelfD);
+  let lowerLabel = "Lower Shelf";
+  if (cfg.cleatRackPreset === "drillHolster" || cfg.cleatRackPreset === "clampRack") {
+    const slotW = cfg.cleatRackPreset === "drillHolster" ? Math.min(44, (shelfW / slots) * 0.52) : Math.min(24, (shelfW / slots) * 0.42);
+    const slotD = round2(shelfD * 0.62);
+    const slotList = Array.from({ length: slots }, (_, i) => ({
+      side: "bottom" as const,
+      posX: round2(((i + 0.5) / slots) * shelfW),
+      slotW: round2(slotW),
+      slotD,
+    }));
+    lowerRing = makeSlottedRectRing(shelfW, shelfD, slotList, cfg.dogboneStyle, cfg.bitDiamMm);
+    lowerLabel = cfg.cleatRackPreset === "drillHolster" ? `Drill Holster Plate (${slots}×)` : `Clamp / Mallet Rack (${slots}×)`;
+  }
+  parts.push({
+    id: "fc-lower-deck",
+    label: lowerLabel,
+    widthMm: shelfW,
+    heightMm: shelfD,
+    outerRing: lowerRing,
+    features: [],
+    assembly3d: { posMm: [0, -t * 0.5, t * 0.5 + 16], rotDeg: [0, 0, 0], thicknessMm: t, colorHex: "#d6a874", explodeDir: [0, -0.7, -0.5] },
+  });
+
+  return {
+    parts,
+    solids3d: [],
+    warnings: [],
+    cutListSummary: `6 French cleat rack panels (${W}×${D}×${H} mm) · ${cfg.cleatRackPreset} (${slots} bays) + 45° wall cleat`,
+  };
+}
+
+/** Generate Roll-Top Tambour Door Slats + Curved 90° Side-Panel Track Grooves */
+function buildTambourDoor(cfg: PlywoodConfig): PlywoodBuildOutput {
+  const t = Math.max(8, cfg.thicknessMm);
+  const W = Math.max(200, cfg.boxWidthMm);
+  const D = Math.max(180, cfg.boxDepthMm);
+  const H = Math.max(180, cfg.boxHeightMm);
+  const slatW = Math.max(10, Math.min(32, cfg.tambourSlatWidthMm));
+  const slatCount = Math.max(6, Math.min(28, Math.round(cfg.tambourSlatCount)));
+  const slatThick = round2(Math.min(10, Math.max(6, t * 0.55)));
+  const trackR = Math.max(30, Math.min(Math.min(D, H) * 0.42, cfg.tambourTrackRadiusMm));
+  const trackInset = 18;
+  const trackDepth = round2(Math.min(t * 0.5, 6.5));
+  const slatLen = round2(W - 2 * (t - trackDepth) - 1.5);
+
+  // Build smooth 90° rounded-corner L-track polyline on side panels (front vertical -> 90° curve -> top horizontal!)
+  const makeTrackPts = (mirrorX: boolean): [number, number][] => {
+    const pts: [number, number][] = [];
+    const xFront = trackInset;
+    const yTop = H - trackInset;
+    const xArcC = xFront + trackR;
+    const yArcC = yTop - trackR;
+    pts.push([xFront, trackInset]);
+    pts.push([xFront, yArcC]);
+    for (let i = 1; i <= 12; i++) {
+      const a = Math.PI - (i / 12) * (Math.PI * 0.5); // 180 deg -> 90 deg
+      pts.push([round2(xArcC + Math.cos(a) * trackR), round2(yArcC + Math.sin(a) * trackR)]);
+    }
+    pts.push([round2(D - trackInset), yTop]);
+    return mirrorX ? pts.map(([x, y]) => [round2(D - x), y]) : pts;
+  };
+
+  const parts: PlywoodPart[] = [
+    {
+      id: "tam-side-l",
+      label: "Left Track Side",
+      widthMm: D,
+      heightMm: H,
+      outerRing: makeRectRing(D, H),
+      features: [
+        { name: "Curved Tambour Track L", role: "carve", depthMm: trackDepth, kind: "polyline", points: makeTrackPts(false) },
+      ],
+      assembly3d: { posMm: [-W * 0.5 + t * 0.5, 0, H * 0.5], rotDeg: [90, 0, 90], thicknessMm: t, colorHex: "#c99660", explodeDir: [-1, 0, 0] },
+    },
+    {
+      id: "tam-side-r",
+      label: "Right Track Side",
+      widthMm: D,
+      heightMm: H,
+      outerRing: makeRectRing(D, H),
+      features: [
+        { name: "Curved Tambour Track R", role: "carve", depthMm: trackDepth, kind: "polyline", points: makeTrackPts(true) },
+      ],
+      assembly3d: { posMm: [W * 0.5 - t * 0.5, 0, H * 0.5], rotDeg: [90, 0, -90], thicknessMm: t, colorHex: "#c99660", explodeDir: [1, 0, 0] },
+    },
+  ];
+
+  // Sample slat positions right along the 90° curved track so the 3D view shows the tambour curtain curving around the corner!
+  const trackPts = makeTrackPts(false);
+  const segLens: number[] = [];
+  let totalTrackLen = 0;
+  for (let i = 0; i < trackPts.length - 1; i++) {
+    const l = Math.hypot(trackPts[i + 1][0] - trackPts[i][0], trackPts[i + 1][1] - trackPts[i][1]);
+    segLens.push(l);
+    totalTrackLen += l;
+  }
+  const sampleTrack = (dist: number): { y: number; z: number; pitchDeg: number } => {
+    let acc = 0;
+    for (let i = 0; i < segLens.length; i++) {
+      if (acc + segLens[i] >= dist || i === segLens.length - 1) {
+        const u = segLens[i] > 1e-4 ? Math.max(0, Math.min(1, (dist - acc) / segLens[i])) : 0;
+        const [x0, z0] = trackPts[i];
+        const [x1, z1] = trackPts[i + 1];
+        const tx = x0 + (x1 - x0) * u;
+        const tz = z0 + (z1 - z0) * u;
+        const angRad = Math.atan2(z1 - z0, x1 - x0); // 90° vertical up -> 0° horizontal back
+        return { y: round2(tx - D * 0.5), z: round2(tz), pitchDeg: round2((angRad * 180) / Math.PI) };
+      }
+      acc += segLens[i];
+    }
+    return { y: 0, z: H * 0.5, pitchDeg: 90 };
+  };
+
+  const slatStep = Math.min(slatW + 1.2, (totalTrackLen * 0.88) / Math.max(1, slatCount));
+  for (let i = 0; i < slatCount; i++) {
+    const dAlong = Math.min(totalTrackLen - 10, 12 + i * slatStep);
+    const pose = sampleTrack(dAlong);
+    parts.push({
+      id: `tam-slat-${i + 1}`,
+      label: `Slat ${i + 1}`,
+      widthMm: slatLen,
+      heightMm: slatW,
+      outerRing: makeRectRing(slatLen, slatW),
+      features: [],
+      assembly3d: {
+        posMm: [0, pose.y, pose.z],
+        rotDeg: [pose.pitchDeg, 0, 0],
+        thicknessMm: slatThick,
+        colorHex: i % 2 === 0 ? "#deb887" : "#d1a16b",
+        explodeDir: [0, -0.6, 0.5],
+      },
+    });
+  }
+
+  return {
+    parts,
+    solids3d: [],
+    warnings: [],
+    cutListSummary: `2 curved track sides + ${slatCount}× tambour slats (${slatLen}×${slatW}×${slatThick} mm) · R${trackR} mm 90° track`,
+  };
+}
+
 export function buildPlywoodDesign(cfg: PlywoodConfig, existingSolids: SolidModelNode[] = []): PlywoodBuildOutput {
   switch (cfg.builder) {
     case "fingerBox":
       return buildFingerBox(cfg);
     case "cabinet":
       return buildCabinetCarcass(cfg);
+    case "drawerBox":
+      return buildDrawerBox(cfg);
+    case "shakerDoor":
+      return buildShakerDoor(cfg);
+    case "frenchCleat":
+      return buildFrenchCleat(cfg);
+    case "tambourDoor":
+      return buildTambourDoor(cfg);
     case "slottedFurniture":
       return buildSlottedFurniture(cfg);
     case "waffleSlicer":
@@ -1328,20 +2247,31 @@ export function buildPlywoodSendPayload(
   }
   if (vcarveIds.length > 0) {
     const isVFold = cfg.builder === "vFoldBox";
+    const isVKerf = cfg.builder === "kerfBend" && cfg.kerfPattern === "vGrooveBend";
+    const vKerfTool = cfg.kerfVBitAngleDeg <= 35 ? 14 : cfg.kerfVBitAngleDeg <= 70 ? 15 : 16;
+    const vKerfDepth = round2(Math.max(1, cfg.thicknessMm - cfg.kerfSkinMm));
     operations.push({
-      name: isVFold ? "2. 90° V-Groove Mitre Folds" : "3. Engraved Part Labels",
+      name: isVFold
+        ? "2. 90° V-Groove Mitre Folds"
+        : isVKerf
+        ? `2. Back-Side ${cfg.kerfVBitAngleDeg}° V-Groove Kerf Bends (${vKerfDepth} mm deep · ${cfg.kerfSkinMm} mm skin)`
+        : "3. Engraved Part Labels",
       strategy: "VCarve",
-      toolNumber: isVFold ? 16 : 15, // 90° V-bit for mitre folds, 60° V-bit for labels
-      maxCutDepthMm: isVFold ? round2(cfg.thicknessMm - cfg.vFoldSkinMm) : 0.8,
+      toolNumber: isVFold ? 16 : isVKerf ? vKerfTool : 15,
+      maxCutDepthMm: isVFold ? round2(cfg.thicknessMm - cfg.vFoldSkinMm) : isVKerf ? vKerfDepth : 0.8,
       selectedSketchIds: vcarveIds,
     });
   }
   if (insideCutIds.length > 0) {
+    const isFlatKerf = cfg.builder === "kerfBend" && cfg.kerfPattern === "flatGrooveBend";
+    const flatKerfDepth = round2(Math.max(1, cfg.thicknessMm - cfg.kerfSkinMm));
     operations.push({
-      name: "4. Interior Cutouts / Kerf Slits",
+      name: isFlatKerf
+        ? `2. Back-Side Relief Kerf Grooves (${flatKerfDepth} mm deep · ${cfg.kerfSkinMm} mm skin)`
+        : "4. Interior Cutouts / Kerf Slits",
       strategy: "Contour2D",
       toolNumber: cutToolNumber,
-      maxCutDepthMm: round2(cfg.thicknessMm + 0.3),
+      maxCutDepthMm: isFlatKerf ? flatKerfDepth : round2(cfg.thicknessMm + 0.3),
       rampEnabled: true,
       selectedSketchIds: insideCutIds,
     });

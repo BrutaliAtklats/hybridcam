@@ -56,7 +56,7 @@ import {
 import { XyDatumSelector, ZZeroSelector } from "./XyDatumSelector";
 import { CncControlPanel } from "./CncControlPanel";
 import { WoodworkingWorkspace } from "./woodworking/WoodworkingWorkspace";
-import { WoodworkingSendPayload } from "./woodworking/woodworkingTypes";
+import { WoodworkingHandoffRequest, WoodworkingImportTarget, WoodworkingSendPayload } from "./woodworking/woodworkingTypes";
 
 interface CamOpTemplate {
   id: string;
@@ -5039,6 +5039,14 @@ export default function App() {
     setFusionDialog(null);
   };
 
+  const [woodworkingHandoff, setWoodworkingHandoff] = useState<WoodworkingHandoffRequest | null>(null);
+
+  const handleSendDesignToWoodworking = (target: WoodworkingImportTarget) => {
+    setIsSketchingIn3d(false);
+    setWoodworkingHandoff((prev) => ({ seq: (prev?.seq ?? 0) + 1, target }));
+    setStep("woodworking");
+  };
+
   const handleWoodworkingPayload = (payload: WoodworkingSendPayload) => {
     pushCadUndo();
     if (payload.jobPatch) {
@@ -8410,12 +8418,28 @@ export default function App() {
                 job={job}
                 vectorShapes={resolvedVectorShapes}
                 solidModels={solidModels}
+                handoff={woodworkingHandoff}
                 onImportShapes={(imported) => {
                   pushCadUndo();
                   setVectorShapes((prev) => [...prev, ...imported]);
                   setLastSavedMsg(`Imported ${imported.length} inlay vector(s)`);
                 }}
                 onSendPayload={handleWoodworkingPayload}
+                onApplyFeedsToOps={(feeds) => {
+                  setOperations((prev) =>
+                    prev.map((op) => ({
+                      ...op,
+                      overrides: {
+                        ...op.overrides,
+                        feedMmMin: feeds.feedMmMin,
+                        plungeMmMin: feeds.plungeMmMin,
+                        rpm: feeds.rpm,
+                        stepdownMm: feeds.stepdownMm,
+                      },
+                    }))
+                  );
+                  setLastSavedMsg(`Applied Feeds & Speeds: ${feeds.label}`);
+                }}
               />
             </div>
           )}
@@ -8757,6 +8781,7 @@ export default function App() {
               }}
               onOpenParameters={() => setShowParamsModal(true)}
               onOpenWoodworking={() => setStep("woodworking")}
+              onSendToWoodworking={handleSendDesignToWoodworking}
               onDeleteActiveSolid={() => {
                 const targetId = activeSolidId || solidModels[0]?.id;
                 if (!targetId) return;
@@ -8942,6 +8967,7 @@ export default function App() {
                   circRadius: 25,
                 })
               }
+              onSendToWoodworking={handleSendDesignToWoodworking}
               onFinishSketch={() => {
                 setDesignMode("model3d");
                 setIsSketchingIn3d(false);

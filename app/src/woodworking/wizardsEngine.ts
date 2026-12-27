@@ -4,6 +4,12 @@ import { WoodworkingOperationSpec, WoodworkingSendPayload } from "./woodworkingT
 export type WizardKind =
   | "spoilboard"
   | "cuttingBoard"
+  | "valetTray"
+  | "endGrainBoard"
+  | "bitOrganizer"
+  | "pictureFrame"
+  | "cncDovetail"
+  | "signPlaque"
   | "keyhole"
   | "flutedPanel"
   | "joinery"
@@ -62,6 +68,47 @@ export interface WizardConfig {
   dowelCount: 2 | 3 | 4;
   dowelMarginMm: number;
   asymmetricFoolproofPin: boolean;
+  // 7. EDC & Valet Catch-All Tray
+  valetWidthMm: number;
+  valetDepthMm: number;
+  valetThickMm: number;
+  valetPocketDepthMm: number;
+  valetIncludeMagSafe: boolean;
+  // 8. End-Grain Cutting Board Glue-Up Planner
+  egWidthMm: number;
+  egDepthMm: number;
+  egThickMm: number;
+  egStripWidthMm: number;
+  egPattern: "checkerboard" | "brick" | "chevron" | "chaos";
+  egPrimaryWood: "walnut" | "cherry" | "padauk";
+  egSecondaryWood: "maple" | "oak";
+  egIncludeJuiceGroove: boolean;
+  // 9. Router-Bit & Shop Tool Organizer Tray
+  bitOrgShankMode: "mixed" | "quarter" | "half";
+  bitOrgCols: number;
+  bitOrgRows: number;
+  bitOrgIncludeWrenchPocket: boolean;
+  // 10. Mitered Picture Frame & Spline / Half-Lap
+  frameArtWidthMm: number;
+  frameArtHeightMm: number;
+  frameRailWidthMm: number;
+  frameThickMm: number;
+  frameRabbetDepthMm: number;
+  frameCornerStyle: "onePiece" | "halfLap" | "miterSpline";
+  // 11. CNC Half-Blind & Through Dovetails (Vertical Overhang Fixture)
+  dtBoardWidthMm: number;
+  dtBoardThickMm: number;
+  dtStyle: "through" | "halfBlind";
+  dtBitAngleDeg: 7 | 8 | 14;
+  dtTailCount: number;
+  dtFitMm: number;
+  // 12. 3D Relief Sign Plaque & Raised-Letter Sign Builder
+  signShape: "oval" | "arch" | "shield" | "tavern" | "rect";
+  signWidthMm: number;
+  signHeightMm: number;
+  signHeadline: string;
+  signSubtitle: string;
+  signIncludeKeyhole: boolean;
 }
 
 export const DEFAULT_WIZARD_CONFIG: WizardConfig = {
@@ -111,10 +158,53 @@ export const DEFAULT_WIZARD_CONFIG: WizardConfig = {
   dowelCount: 3,
   dowelMarginMm: 16,
   asymmetricFoolproofPin: true,
+  valetWidthMm: 260,
+  valetDepthMm: 180,
+  valetThickMm: 22,
+  valetPocketDepthMm: 12,
+  valetIncludeMagSafe: true,
+  egWidthMm: 380,
+  egDepthMm: 260,
+  egThickMm: 38,
+  egStripWidthMm: 38,
+  egPattern: "brick",
+  egPrimaryWood: "walnut",
+  egSecondaryWood: "maple",
+  egIncludeJuiceGroove: true,
+  bitOrgShankMode: "mixed",
+  bitOrgCols: 8,
+  bitOrgRows: 3,
+  bitOrgIncludeWrenchPocket: true,
+  frameArtWidthMm: 210,
+  frameArtHeightMm: 297,
+  frameRailWidthMm: 36,
+  frameThickMm: 20,
+  frameRabbetDepthMm: 9,
+  frameCornerStyle: "onePiece",
+  dtBoardWidthMm: 160,
+  dtBoardThickMm: 18,
+  dtStyle: "through",
+  dtBitAngleDeg: 14,
+  dtTailCount: 4,
+  dtFitMm: 0.1,
+  signShape: "arch",
+  signWidthMm: 340,
+  signHeightMm: 200,
+  signHeadline: "WORKSHOP",
+  signSubtitle: "EST. 2026",
+  signIncludeKeyhole: true,
 };
 
 function round2(n: number): number {
   return Number(n.toFixed(2));
+}
+
+export interface EndGrainTileVisual {
+  xMm: number;
+  yMm: number;
+  wMm: number;
+  hMm: number;
+  fillHex: string;
 }
 
 export interface WizardPreviewResult {
@@ -123,6 +213,7 @@ export interface WizardPreviewResult {
   shapes: VectorShape[];
   boundsW: number;
   boundsD: number;
+  endGrainTiles?: EndGrainTileVisual[];
   payload: WoodworkingSendPayload;
 }
 
@@ -377,6 +468,810 @@ export function buildWizardResult(cfg: WizardConfig, jobW: number, jobD: number,
       payload: {
         title: `Cutting Board (${W}×${D} mm)`,
         jobPatch: { widthMm: W + 20, depthMm: D + 20, thicknessMm: cfg.boardThickMm, material: "Hardwood" },
+        shapes,
+        operations: ops,
+        replaceExisting: true,
+        targetStep: "toolpaths",
+      },
+    };
+  }
+
+  if (cfg.kind === "valetTray") {
+    const W = Math.max(160, cfg.valetWidthMm);
+    const D = Math.max(120, cfg.valetDepthMm);
+    const T = Math.max(16, cfg.valetThickMm);
+    const pocketD = Math.min(T - 5, Math.max(5, cfg.valetPocketDepthMm));
+    const wall = 12;
+    const divider = 10;
+    const innerW = W - wall * 2;
+    const innerD = D - wall * 2;
+    const phoneW = round2(innerW * 0.42);
+    const rightW = round2(innerW - phoneW - divider);
+    const phoneCx = round2(-W * 0.5 + wall + phoneW * 0.5);
+    const rightCx = round2(W * 0.5 - wall - rightW * 0.5);
+    const topRightH = round2(innerD * 0.54);
+    const botRightH = round2(innerD - topRightH - divider);
+    const topRightCy = round2(D * 0.5 - wall - topRightH * 0.5);
+    const botRightCy = round2(-D * 0.5 + wall + botRightH * 0.5);
+
+    const shapes: VectorShape[] = [];
+    const outerId = `wiz-val-out-${stamp}-${seq++}`;
+    const phoneId = `wiz-val-ph-${stamp}-${seq++}`;
+    const watchId = `wiz-val-wt-${stamp}-${seq++}`;
+    const coinId = `wiz-val-cn-${stamp}-${seq++}`;
+    const magIds: string[] = [];
+
+    shapes.push(
+      { id: outerId, name: "Valet Tray Outer Profile", kind: "rect", visible: true, xMm: 0, yMm: 0, widthMm: W, heightMm: D, rotationDeg: 0, cornerRadiusMm: 14, sides: 4, depthMm: T, role: "cutout", sketchPlane: "XY", sketchZMm: 0 },
+      { id: phoneId, name: "Phone Compartment Bay", kind: "rect", visible: true, xMm: phoneCx, yMm: 0, widthMm: phoneW, heightMm: round2(innerD), rotationDeg: 0, cornerRadiusMm: 10, sides: 4, depthMm: pocketD, role: "carve", sketchPlane: "XY", sketchZMm: 0 },
+      { id: watchId, name: "Watch / Wallet Bay", kind: "rect", visible: true, xMm: rightCx, yMm: topRightCy, widthMm: rightW, heightMm: topRightH, rotationDeg: 0, cornerRadiusMm: 10, sides: 4, depthMm: pocketD, role: "carve", sketchPlane: "XY", sketchZMm: 0 },
+      { id: coinId, name: "Keys / Coins Scoop Bay", kind: "rect", visible: true, xMm: rightCx, yMm: botRightCy, widthMm: rightW, heightMm: botRightH, rotationDeg: 0, cornerRadiusMm: 10, sides: 4, depthMm: pocketD, role: "carve", sketchPlane: "XY", sketchZMm: 0 }
+    );
+
+    if (cfg.valetIncludeMagSafe && phoneW >= 68) {
+      const magId = `wiz-val-mag-${stamp}-${seq++}`;
+      const cordId = `wiz-val-crd-${stamp}-${seq++}`;
+      const cordLen = round2(D * 0.5 - 28);
+      shapes.push(
+        { id: magId, name: "MagSafe Charger Recess (Ø56.4mm)", kind: "circle", visible: true, xMm: phoneCx, yMm: 0, widthMm: 56.4, heightMm: 56.4, rotationDeg: 0, cornerRadiusMm: 0, sides: 36, depthMm: Math.min(T - 3, pocketD + 5.5), role: "carve", sketchPlane: "XY", sketchZMm: 0 },
+        { id: cordId, name: "USB-C Cord Channel", kind: "rect", visible: true, xMm: phoneCx, yMm: round2(28 + cordLen * 0.5 - 2), widthMm: 8, heightMm: Math.max(12, cordLen), rotationDeg: 0, cornerRadiusMm: 3, sides: 4, depthMm: Math.min(T - 3, pocketD + 5.5), role: "carve", sketchPlane: "XY", sketchZMm: 0 }
+      );
+      magIds.push(magId, cordId);
+    }
+
+    const ops: WoodworkingOperationSpec[] = [
+      {
+        name: `1. Carve 3× Valet Bays (Bowl / Ballnose · ${pocketD} mm)`,
+        strategy: "Pocket2D",
+        toolNumber: 9,
+        maxCutDepthMm: pocketD,
+        rampEnabled: true,
+        selectedSketchIds: [phoneId, watchId, coinId],
+      },
+    ];
+    if (magIds.length > 0) {
+      ops.push({
+        name: `2. MagSafe Puck Ø56.4mm + Cord Channel (${Math.min(T - 3, pocketD + 5.5)} mm)`,
+        strategy: "Pocket2D",
+        toolNumber: 4,
+        startDepthMm: pocketD,
+        maxCutDepthMm: Math.min(5.5, T - 3 - pocketD),
+        rampEnabled: true,
+        selectedSketchIds: magIds,
+      });
+    }
+    ops.push({
+      name: `3. Outer Valet Tray Cutout (${T} mm + Tabs)`,
+      strategy: "Contour2D",
+      toolNumber: 1,
+      maxCutDepthMm: round2(T + 0.3),
+      tabsEnabled: true,
+      tabCount: 4,
+      tabHeightMm: 2.5,
+      rampEnabled: true,
+      selectedSketchIds: [outerId],
+    });
+
+    return {
+      summary: `${W}×${D}×${T} mm EDC Valet Tray · 3 Bays${cfg.valetIncludeMagSafe ? " + MagSafe Ø56.4mm Puck Recess" : ""}`,
+      notes: [
+        "Use a 1/2\" bowl & tray bit (or 1/4\" ballnose) for smooth, finger-friendly scooped compartment walls.",
+        cfg.valetIncludeMagSafe
+          ? "MagSafe recess (Ø56.4 mm, 5.5 mm deeper than phone bay) press-fits an Apple MagSafe puck with top cord exit."
+          : "Enable MagSafe Recess to embed a flush wireless charger right inside the phone bay.",
+      ],
+      shapes,
+      boundsW: W,
+      boundsD: D,
+      payload: {
+        title: `EDC Valet Tray (${W}×${D} mm)`,
+        jobPatch: { widthMm: W + 24, depthMm: D + 24, thicknessMm: T, material: "Hardwood" },
+        shapes,
+        operations: ops,
+        replaceExisting: true,
+        targetStep: "toolpaths",
+      },
+    };
+  }
+
+  if (cfg.kind === "endGrainBoard") {
+    const W = Math.max(200, cfg.egWidthMm);
+    const D = Math.max(160, cfg.egDepthMm);
+    const T = Math.max(24, cfg.egThickMm);
+    const stripW = Math.max(18, Math.min(70, cfg.egStripWidthMm));
+
+    const woodHex: Record<string, string> = {
+      walnut: "#4e301c",
+      cherry: "#984a2a",
+      padauk: "#b13c1d",
+      maple: "#e4c590",
+      oak: "#c39b66",
+    };
+    const c1 = woodHex[cfg.egPrimaryWood] ?? "#4e301c";
+    const c2 = woodHex[cfg.egSecondaryWood] ?? "#e4c590";
+    const c3 = "#7d4524";
+
+    const cols = Math.max(4, Math.round(W / stripW));
+    const rows = Math.max(3, Math.round(D / stripW));
+    const tileW = W / cols;
+    const tileH = D / rows;
+    const endGrainTiles: EndGrainTileVisual[] = [];
+
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        let fill = c1;
+        if (cfg.egPattern === "checkerboard") {
+          fill = (r + c) % 2 === 0 ? c1 : c2;
+        } else if (cfg.egPattern === "brick") {
+          // Running bond brick with thin maple mortar lines
+          const offset = r % 2 === 1 ? 0.5 : 0;
+          fill = (Math.floor(c + offset) + r) % 3 === 0 ? c2 : c1;
+        } else if (cfg.egPattern === "chevron") {
+          const diag = (c + (r % 2 === 0 ? r : -r) + 20) % 4;
+          fill = diag < 2 ? c1 : diag === 2 ? c2 : c3;
+        } else {
+          // Deterministic Chaos end-grain shuffle
+          const hash = Math.abs(Math.sin((r + 1) * 12.9898 + (c + 1) * 78.233) * 43758.5453) % 1;
+          fill = hash < 0.45 ? c1 : hash < 0.8 ? c2 : c3;
+        }
+        endGrainTiles.push({
+          xMm: round2(-W * 0.5 + c * tileW),
+          yMm: round2(-D * 0.5 + r * tileH),
+          wMm: round2(tileW + 0.3),
+          hMm: round2(tileH + 0.3),
+          fillHex: fill,
+        });
+      }
+    }
+
+    const shapes: VectorShape[] = [];
+    const boardId = `wiz-eg-out-${stamp}-${seq++}`;
+    shapes.push({
+      id: boardId,
+      name: "End-Grain Board Outer Profile",
+      kind: "rect",
+      visible: true,
+      xMm: 0,
+      yMm: 0,
+      widthMm: W,
+      heightMm: D,
+      rotationDeg: 0,
+      cornerRadiusMm: 14,
+      sides: 4,
+      depthMm: T,
+      role: "cutout",
+      sketchPlane: "XY",
+      sketchZMm: 0,
+    });
+
+    const ops: WoodworkingOperationSpec[] = [
+      {
+        name: "1. CNC End-Grain Flattening Pass (1\" Flycutter · 0.5 mm)",
+        strategy: "Surfacing",
+        toolNumber: 19,
+        maxCutDepthMm: 0.5,
+        surfacingPattern: "rasterX",
+        selectedSketchIds: [boardId],
+      },
+    ];
+
+    if (cfg.egIncludeJuiceGroove) {
+      const jId = `wiz-eg-jg-${stamp}-${seq++}`;
+      shapes.push({
+        id: jId,
+        name: "Juice Groove",
+        kind: "rect",
+        visible: true,
+        xMm: 0,
+        yMm: 0,
+        widthMm: round2(W - 40),
+        heightMm: round2(D - 40),
+        rotationDeg: 0,
+        cornerRadiusMm: 8,
+        sides: 4,
+        depthMm: 4.5,
+        role: "carve",
+        sketchPlane: "XY",
+        sketchZMm: 0,
+      });
+      ops.push({
+        name: "2. Rounded Juice Groove (Ballnose · 4.5 mm)",
+        strategy: "Contour2D",
+        toolNumber: 9,
+        maxCutDepthMm: 4.5,
+        rampEnabled: true,
+        selectedSketchIds: [jId],
+      });
+    }
+
+    ops.push({
+      name: `3. Outer Perimeter Trim (${T} mm + Tabs)`,
+      strategy: "Contour2D",
+      toolNumber: 1,
+      maxCutDepthMm: round2(T + 0.3),
+      tabsEnabled: true,
+      tabCount: 4,
+      tabHeightMm: 3.0,
+      rampEnabled: true,
+      selectedSketchIds: [boardId],
+    });
+
+    const phase1Len = round2(rows * (T + 4) + 35);
+    return {
+      summary: `${W}×${D}×${T} mm End-Grain Board (${cfg.egPattern}) · ${cols} strips × ${rows} crosscuts`,
+      notes: [
+        `Phase 1 Glue-Up: Rip ${cols} hardwood strips @ ${round2(tileW)} mm wide × ${phase1Len} mm long (${cfg.egPrimaryWood} + ${cfg.egSecondaryWood}) and glue edge-to-edge.`,
+        `Phase 2 End-Grain Flip: Crosscut glued panel into ${rows} slices @ ${round2(T + 2)} mm thick (allow 2 mm for CNC flattening), rotate end-grain UP, alternate/flip rows for ${cfg.egPattern}, and clamp flat!`,
+      ],
+      shapes,
+      boundsW: W,
+      boundsD: D,
+      endGrainTiles,
+      payload: {
+        title: `End-Grain Board (${cfg.egPattern} · ${W}×${D} mm)`,
+        jobPatch: { widthMm: W + 20, depthMm: D + 20, thicknessMm: T, material: "Hardwood" },
+        shapes,
+        operations: ops,
+        replaceExisting: true,
+        targetStep: "toolpaths",
+      },
+    };
+  }
+
+  if (cfg.kind === "bitOrganizer") {
+    const cols = Math.max(3, Math.min(14, Math.round(cfg.bitOrgCols)));
+    const rows = Math.max(1, Math.min(6, Math.round(cfg.bitOrgRows)));
+    const pitchX = cfg.bitOrgShankMode === "quarter" ? 28 : 34;
+    const pitchY = cfg.bitOrgShankMode === "quarter" ? 28 : 34;
+    const margin = 22;
+    const wrenchBayW = cfg.bitOrgIncludeWrenchPocket ? 64 : 0;
+    const holesSpanW = (cols - 1) * pitchX;
+    const W = round2(holesSpanW + margin * 2 + wrenchBayW + (wrenchBayW > 0 ? 14 : 0));
+    const D = round2((rows - 1) * pitchY + margin * 2 + 12);
+
+    const shapes: VectorShape[] = [];
+    const quarterIds: string[] = [];
+    const halfIds: string[] = [];
+    const wrenchIds: string[] = [];
+    const outId = `wiz-bo-out-${stamp}-${seq++}`;
+
+    shapes.push({
+      id: outId,
+      name: "Router-Bit Organizer Tray",
+      kind: "rect",
+      visible: true,
+      xMm: 0,
+      yMm: 0,
+      widthMm: W,
+      heightMm: D,
+      rotationDeg: 0,
+      cornerRadiusMm: 10,
+      sides: 4,
+      depthMm: 22,
+      role: "cutout",
+      sketchPlane: "XY",
+      sketchZMm: 0,
+    });
+
+    const startX = -W * 0.5 + margin;
+    for (let r = 0; r < rows; r++) {
+      const isHalf =
+        cfg.bitOrgShankMode === "half" ||
+        (cfg.bitOrgShankMode === "mixed" && r >= Math.ceil(rows * 0.5));
+      const holeD = isHalf ? 13.2 : 6.8;
+      const cy = round2(-D * 0.5 + margin + 6 + r * pitchY);
+      for (let c = 0; c < cols; c++) {
+        const cx = round2(startX + c * pitchX);
+        const hid = `wiz-bo-h-${stamp}-${seq++}`;
+        shapes.push({
+          id: hid,
+          name: `${isHalf ? '1/2"' : '1/4"'} Bit Socket R${r + 1}C${c + 1}`,
+          kind: "circle",
+          visible: true,
+          xMm: cx,
+          yMm: cy,
+          widthMm: holeD,
+          heightMm: holeD,
+          rotationDeg: 0,
+          cornerRadiusMm: 0,
+          sides: 24,
+          depthMm: 16,
+          role: "carve",
+          sketchPlane: "XY",
+          sketchZMm: 0,
+        });
+        if (isHalf) halfIds.push(hid);
+        else quarterIds.push(hid);
+      }
+    }
+
+    if (cfg.bitOrgIncludeWrenchPocket) {
+      const wId = `wiz-bo-wr-${stamp}-${seq++}`;
+      shapes.push({
+        id: wId,
+        name: "Collet Wrench & Bearings Pocket",
+        kind: "rect",
+        visible: true,
+        xMm: round2(W * 0.5 - margin * 0.65 - wrenchBayW * 0.5),
+        yMm: 0,
+        widthMm: wrenchBayW - 10,
+        heightMm: round2(D - margin * 1.4),
+        rotationDeg: 0,
+        cornerRadiusMm: 8,
+        sides: 4,
+        depthMm: 12,
+        role: "carve",
+        sketchPlane: "XY",
+        sketchZMm: 0,
+      });
+      wrenchIds.push(wId);
+    }
+
+    const ops: WoodworkingOperationSpec[] = [];
+    if (quarterIds.length > 0) {
+      ops.push({
+        name: `1. Bore ${quarterIds.length}× 1/4" Shank Sockets (Ø6.8 mm × 16 mm)`,
+        strategy: "Pocket2D",
+        toolNumber: 4, // 1/8" upcut
+        maxCutDepthMm: 16,
+        rampEnabled: true,
+        selectedSketchIds: quarterIds,
+      });
+    }
+    if (halfIds.length > 0) {
+      ops.push({
+        name: `2. Bore ${halfIds.length}× 1/2" Shank Sockets (Ø13.2 mm × 16 mm)`,
+        strategy: "Pocket2D",
+        toolNumber: 1, // 1/4" upcut
+        maxCutDepthMm: 16,
+        rampEnabled: true,
+        selectedSketchIds: halfIds,
+      });
+    }
+    if (wrenchIds.length > 0) {
+      ops.push({
+        name: "3. Collet Wrench & Bearings Pocket (12 mm)",
+        strategy: "Pocket2D",
+        toolNumber: 1,
+        maxCutDepthMm: 12,
+        rampEnabled: true,
+        selectedSketchIds: wrenchIds,
+      });
+    }
+    ops.push({
+      name: "4. Cut Organizer Tray Outline (22 mm + Tabs)",
+      strategy: "Contour2D",
+      toolNumber: 1,
+      maxCutDepthMm: 22.3,
+      tabsEnabled: true,
+      tabCount: 4,
+      tabHeightMm: 2.5,
+      rampEnabled: true,
+      selectedSketchIds: [outId],
+    });
+
+    return {
+      summary: `${W}×${D} mm Router-Bit Tray · ${quarterIds.length}× 1/4" + ${halfIds.length}× 1/2" sockets${cfg.bitOrgIncludeWrenchPocket ? " + Wrench Bay" : ""}`,
+      notes: [
+        "1/4\" sockets are bored to Ø6.8 mm (+0.45 mm easy slide fit) and 1/2\" sockets to Ø13.2 mm (+0.5 mm).",
+        "Cut from 22–25 mm hardwood or double-laminated 12 mm Baltic Birch for deep shank support.",
+      ],
+      shapes,
+      boundsW: W,
+      boundsD: D,
+      payload: {
+        title: `Router-Bit Organizer (${quarterIds.length + halfIds.length} bits)`,
+        jobPatch: { widthMm: W + 24, depthMm: D + 24, thicknessMm: 22, material: "Hardwood" },
+        shapes,
+        operations: ops,
+        replaceExisting: true,
+        targetStep: "toolpaths",
+      },
+    };
+  }
+
+  if (cfg.kind === "pictureFrame") {
+    const artW = Math.max(80, cfg.frameArtWidthMm);
+    const artH = Math.max(80, cfg.frameArtHeightMm);
+    const railW = Math.max(18, cfg.frameRailWidthMm);
+    const T = Math.max(12, cfg.frameThickMm);
+    const rabOverlap = 6; // artwork sits on 6 mm rabbet lip around inside opening
+    const rabD = Math.min(T - 5, Math.max(4, cfg.frameRabbetDepthMm));
+    const openW = round2(artW - rabOverlap * 2);
+    const openH = round2(artH - rabOverlap * 2);
+    const outerW = round2(openW + railW * 2);
+    const outerH = round2(openH + railW * 2);
+
+    const shapes: VectorShape[] = [];
+    const outerId = `wiz-pf-out-${stamp}-${seq++}`;
+    const openId = `wiz-pf-open-${stamp}-${seq++}`;
+    const rabId = `wiz-pf-rab-${stamp}-${seq++}`;
+    const khId = `wiz-pf-kh-${stamp}-${seq++}`;
+    const cornerIds: string[] = [];
+
+    shapes.push(
+      { id: outerId, name: "Frame Outer Profile", kind: "rect", visible: true, xMm: 0, yMm: 0, widthMm: outerW, heightMm: outerH, rotationDeg: 0, cornerRadiusMm: 4, sides: 4, depthMm: T, role: "cutout", sketchPlane: "XY", sketchZMm: 0 },
+      { id: rabId, name: `Rear Artwork Rabbet (${artW}×${artH} mm)`, kind: "rect", visible: true, xMm: 0, yMm: 0, widthMm: round2(artW + 1), heightMm: round2(artH + 1), rotationDeg: 0, cornerRadiusMm: 3.5, sides: 4, depthMm: rabD, role: "carve", sketchPlane: "XY", sketchZMm: 0 },
+      { id: openId, name: "Inner Sight Opening", kind: "rect", visible: true, xMm: 0, yMm: 0, widthMm: openW, heightMm: openH, rotationDeg: 0, cornerRadiusMm: 3.5, sides: 4, depthMm: T, role: "cutout", sketchPlane: "XY", sketchZMm: 0 },
+      {
+        id: khId,
+        name: "Top Keyhole Hanger Slot",
+        kind: "polyline",
+        visible: true,
+        xMm: 0,
+        yMm: 0,
+        widthMm: 10,
+        heightMm: 16,
+        rotationDeg: 0,
+        cornerRadiusMm: 0,
+        sides: 2,
+        points: [[0, round2(outerH * 0.5 - railW * 0.5 - 6)], [0, round2(outerH * 0.5 - railW * 0.5 + 8)]],
+        depthMm: 9.5,
+        role: "carve",
+        sketchPlane: "XY",
+        sketchZMm: 0,
+      }
+    );
+
+    if (cfg.frameCornerStyle === "halfLap" || cfg.frameCornerStyle === "miterSpline") {
+      const cOffX = round2(outerW * 0.5 - railW * 0.5);
+      const cOffY = round2(outerH * 0.5 - railW * 0.5);
+      const corners: Array<[number, number, string]> = [
+        [-cOffX, -cOffY, "BL"],
+        [cOffX, -cOffY, "BR"],
+        [cOffX, cOffY, "TR"],
+        [-cOffX, cOffY, "TL"],
+      ];
+      corners.forEach(([cx, cy, tag]) => {
+        const cid = `wiz-pf-c-${stamp}-${seq++}`;
+        if (cfg.frameCornerStyle === "halfLap") {
+          shapes.push({
+            id: cid,
+            name: `Half-Lap Pocket ${tag}`,
+            kind: "rect",
+            visible: true,
+            xMm: cx,
+            yMm: cy,
+            widthMm: railW,
+            heightMm: railW,
+            rotationDeg: 0,
+            cornerRadiusMm: 2,
+            sides: 4,
+            depthMm: round2(T * 0.5),
+            role: "carve",
+            sketchPlane: "XY",
+            sketchZMm: 0,
+          });
+        } else {
+          // 45° Corner Spline Slot guide
+          const sl = railW * 0.55;
+          const sx = Math.sign(cx) * sl * 0.5;
+          const sy = Math.sign(cy) * sl * 0.5;
+          shapes.push({
+            id: cid,
+            name: `45° Spline Slot ${tag}`,
+            kind: "polyline",
+            visible: true,
+            xMm: 0,
+            yMm: 0,
+            widthMm: sl,
+            heightMm: sl,
+            rotationDeg: 0,
+            cornerRadiusMm: 0,
+            sides: 2,
+            points: [[round2(cx - sx), round2(cy - sy)], [round2(cx + sx), round2(cy + sy)]],
+            depthMm: round2(T * 0.6),
+            role: "carve",
+            sketchPlane: "XY",
+            sketchZMm: 0,
+          });
+        }
+        cornerIds.push(cid);
+      });
+    }
+
+    const ops: WoodworkingOperationSpec[] = [
+      { name: `1. Rear Artwork Rabbet (${rabD} mm deep · ${artW}×${artH} mm)`, strategy: "Pocket2D", toolNumber: 1, maxCutDepthMm: rabD, rampEnabled: true, selectedSketchIds: [rabId] },
+      { name: "2. Top Keyhole Hanging Slot (Safe Return)", strategy: "Keyhole", toolNumber: 21, maxCutDepthMm: 9.5, selectedSketchIds: [khId] },
+    ];
+    if (cornerIds.length > 0) {
+      ops.push({
+        name: cfg.frameCornerStyle === "halfLap" ? "3. Half-Lap Corner Pockets (50% Depth)" : "3. 45° Corner Spline Slots",
+        strategy: cfg.frameCornerStyle === "halfLap" ? "Pocket2D" : "Contour2D",
+        toolNumber: 4,
+        maxCutDepthMm: round2(T * 0.5),
+        selectedSketchIds: cornerIds,
+      });
+    }
+    ops.push(
+      { name: "4. Cut Inner Sight Opening", strategy: "Contour2D", toolNumber: 1, maxCutDepthMm: round2(T + 0.3), rampEnabled: true, selectedSketchIds: [openId] },
+      { name: "5. Cut Outer Frame Profile (Tabs)", strategy: "Contour2D", toolNumber: 1, maxCutDepthMm: round2(T + 0.3), tabsEnabled: true, tabCount: 4, tabHeightMm: 2.5, rampEnabled: true, selectedSketchIds: [outerId] }
+    );
+
+    return {
+      summary: `${outerW}×${outerH} mm Picture Frame (fits ${artW}×${artH} mm art) · ${rabD} mm rabbet + Keyhole${cfg.frameCornerStyle !== "onePiece" ? ` · ${cfg.frameCornerStyle}` : ""}`,
+      notes: [
+        `Sight opening is ${openW}×${openH} mm with a 6 mm lip around the ${artW}×${artH} mm rear glass/artwork rabbet.`,
+        "Machine face-down so the rear artwork rabbet, keyhole slot, and optional half-lap/spline joints cut in one single setup!",
+      ],
+      shapes,
+      boundsW: outerW,
+      boundsD: outerH,
+      payload: {
+        title: `Picture Frame (${artW}×${artH} mm art)`,
+        jobPatch: { widthMm: outerW + 24, depthMm: outerH + 24, thicknessMm: T, material: "Hardwood" },
+        shapes,
+        operations: ops,
+        replaceExisting: true,
+        targetStep: "toolpaths",
+      },
+    };
+  }
+
+  if (cfg.kind === "cncDovetail") {
+    const W = Math.max(80, cfg.dtBoardWidthMm);
+    const T = Math.max(10, cfg.dtBoardThickMm);
+    const nTails = Math.max(2, Math.min(10, Math.round(cfg.dtTailCount)));
+    const pitch = W / nTails;
+    const cutDepth = cfg.dtStyle === "halfBlind" ? round2(T * 0.72) : round2(T + 0.4);
+    const bitHalfW = round2(6.35 + cutDepth * Math.tan((cfg.dtBitAngleDeg * Math.PI) / 180));
+    const shapes: VectorShape[] = [];
+    const tailStrokeIds: string[] = [];
+    const pinPocketIds: string[] = [];
+
+    // Upper visual band = Tails Board (vertical overhang fixture, safe air lead-in & lead-out!)
+    const tailBandY = 34;
+    const pinBandY = -34;
+    const leadIn = 14;
+    for (let i = 0; i < nTails; i++) {
+      const cx = round2(-W * 0.5 + (i + 0.5) * pitch);
+      const tId = `wiz-dt-tail-${stamp}-${seq++}`;
+      shapes.push({
+        id: tId,
+        name: `Tail Cut ${i + 1} (${cfg.dtBitAngleDeg}° Dovetail Bit)`,
+        kind: "polyline",
+        visible: true,
+        xMm: 0,
+        yMm: 0,
+        widthMm: bitHalfW,
+        heightMm: round2(T + leadIn * 2),
+        rotationDeg: 0,
+        cornerRadiusMm: 0,
+        sides: 2,
+        points: [[cx, round2(tailBandY - T * 0.5 - leadIn)], [cx, round2(tailBandY + T * 0.5 + leadIn)]],
+        depthMm: cutDepth,
+        role: "carve",
+        sketchPlane: "XY",
+        sketchZMm: 0,
+      });
+      tailStrokeIds.push(tId);
+    }
+
+    // Lower visual band = Pins Board (mating tapered pins between tails)
+    const pinW = round2(Math.max(8, pitch * 0.46 + cfg.dtFitMm));
+    for (let i = 0; i <= nTails; i++) {
+      const px = round2(-W * 0.5 + i * pitch);
+      const pw = i === 0 || i === nTails ? round2(pinW * 0.55) : pinW;
+      const cx = i === 0 ? round2(px + pw * 0.5) : i === nTails ? round2(px - pw * 0.5) : px;
+      const pId = `wiz-dt-pin-${stamp}-${seq++}`;
+      shapes.push({
+        id: pId,
+        name: `Pin Socket ${i + 1}`,
+        kind: "rect",
+        visible: true,
+        xMm: cx,
+        yMm: pinBandY,
+        widthMm: pw,
+        heightMm: round2(cutDepth),
+        rotationDeg: 0,
+        cornerRadiusMm: 2,
+        sides: 4,
+        depthMm: cutDepth,
+        role: "carve",
+        sketchPlane: "XY",
+        sketchZMm: 0,
+      });
+      pinPocketIds.push(pId);
+    }
+
+    return {
+      summary: `${nTails}-Tail ${cfg.dtStyle === "halfBlind" ? "Half-Blind" : "Through"} CNC Dovetails (${W}×${T} mm · ${cfg.dtBitAngleDeg}° bit · fit +${cfg.dtFitMm} mm)`,
+      notes: [
+        "Clamp Tail Board vertically in your CNC front-overhang jig; Op 1 pre-clears waste, Op 2 enters/exits in air 14 mm clear using safe return motion.",
+        `Pin Board cuts flat or in vertical mating fixture at ${cutDepth} mm depth — tweak Fit (±0.05 mm) on scrap to dial in hand-press tightness.`,
+      ],
+      shapes,
+      boundsW: Math.max(180, W + 24),
+      boundsD: 145,
+      payload: {
+        title: `CNC ${cfg.dtStyle === "halfBlind" ? "Half-Blind" : "Through"} Dovetails (${nTails} tails)`,
+        jobPatch: { widthMm: W + 20, depthMm: 140, thicknessMm: T, material: "Hardwood" },
+        shapes,
+        operations: [
+          { name: `1. Tail Relief Pre-Clear (1/4" Flat · ${cutDepth} mm)`, strategy: "Contour2D", toolNumber: 1, maxCutDepthMm: cutDepth, selectedSketchIds: tailStrokeIds },
+          { name: `2. ${cfg.dtBitAngleDeg}° Dovetail Tail Pass (Safe Air Entry/Return)`, strategy: "Keyhole", toolNumber: 21, maxCutDepthMm: cutDepth, selectedSketchIds: tailStrokeIds },
+          { name: `3. Mating Pin Sockets (${pinPocketIds.length}× · ${cutDepth} mm)`, strategy: "Pocket2D", toolNumber: 4, maxCutDepthMm: cutDepth, rampEnabled: true, selectedSketchIds: pinPocketIds },
+        ],
+        replaceExisting: true,
+        targetStep: "toolpaths",
+      },
+    };
+  }
+
+  if (cfg.kind === "signPlaque") {
+    const W = Math.max(140, cfg.signWidthMm);
+    const H = Math.max(90, cfg.signHeightMm);
+    const hw = W * 0.5;
+    const hh = H * 0.5;
+    const borderW = Math.min(18, Math.min(W, H) * 0.1);
+
+    const buildPlaqueRing = (rw: number, rh: number): [number, number][] => {
+      const pts: [number, number][] = [];
+      if (cfg.signShape === "oval") {
+        for (let i = 0; i <= 56; i++) {
+          const a = (i / 56) * Math.PI * 2;
+          pts.push([round2(Math.cos(a) * rw), round2(Math.sin(a) * rh)]);
+        }
+      } else if (cfg.signShape === "arch") {
+        const archR = Math.min(rw, rh * 0.65);
+        pts.push([-rw, -rh], [rw, -rh], [rw, rh - archR]);
+        for (let i = 0; i <= 24; i++) {
+          const a = (i / 24) * Math.PI;
+          pts.push([round2(Math.cos(a) * rw), round2(rh - archR + Math.sin(a) * archR)]);
+        }
+        pts.push([-rw, -rh]);
+      } else if (cfg.signShape === "shield") {
+        pts.push([-rw * 0.92, rh], [rw * 0.92, rh], [rw, rh * 0.25], [rw * 0.65, -rh * 0.55], [0, -rh], [-rw * 0.65, -rh * 0.55], [-rw, rh * 0.25], [-rw * 0.92, rh]);
+      } else if (cfg.signShape === "tavern") {
+        // Scalloped concave-corner classic hanging tavern plaque
+        const sc = Math.min(rw, rh) * 0.28;
+        const corners: Array<[number, number, number, number]> = [
+          [rw, -rh, Math.PI, Math.PI * 0.5],
+          [rw, rh, Math.PI * 1.5, Math.PI],
+          [-rw, rh, 0, -Math.PI * 0.5],
+          [-rw, -rh, Math.PI * 0.5, 0],
+        ];
+        for (const [cx, cy, a0, a1] of corners) {
+          for (let i = 0; i <= 6; i++) {
+            const a = a0 + (i / 6) * (a1 - a0);
+            pts.push([round2(cx + Math.cos(a) * sc), round2(cy + Math.sin(a) * sc)]);
+          }
+        }
+        pts.push([pts[0][0], pts[0][1]]);
+      } else {
+        const cr = 14;
+        const corners: Array<[number, number, number, number]> = [
+          [rw - cr, -rh + cr, -Math.PI * 0.5, 0],
+          [rw - cr, rh - cr, 0, Math.PI * 0.5],
+          [-rw + cr, rh - cr, Math.PI * 0.5, Math.PI],
+          [-rw + cr, -rh + cr, Math.PI, Math.PI * 1.5],
+        ];
+        for (const [cx, cy, a0, a1] of corners) {
+          for (let i = 0; i <= 6; i++) {
+            const a = a0 + (i / 6) * (a1 - a0);
+            pts.push([round2(cx + Math.cos(a) * cr), round2(cy + Math.sin(a) * cr)]);
+          }
+        }
+        pts.push([pts[0][0], pts[0][1]]);
+      }
+      return pts;
+    };
+
+    const outerPts = buildPlaqueRing(hw, hh);
+    const innerPts = buildPlaqueRing(hw - borderW, hh - borderW);
+    const shapes: VectorShape[] = [];
+    const outerId = `wiz-sg-out-${stamp}-${seq++}`;
+    const innerId = `wiz-sg-in-${stamp}-${seq++}`;
+    const textIds: string[] = [];
+
+    shapes.push(
+      { id: outerId, name: `Sign Plaque Outline (${cfg.signShape})`, kind: "polyline", visible: true, xMm: 0, yMm: 0, widthMm: W, heightMm: H, rotationDeg: 0, cornerRadiusMm: 0, sides: outerPts.length, points: outerPts, depthMm: jobThick, role: "cutout", sketchPlane: "XY", sketchZMm: 0 },
+      { id: innerId, name: "Raised Border Inner Frame", kind: "polyline", visible: true, xMm: 0, yMm: 0, widthMm: round2(W - borderW * 2), heightMm: round2(H - borderW * 2), rotationDeg: 0, cornerRadiusMm: 0, sides: innerPts.length, points: innerPts, depthMm: 3.5, role: "carve", sketchPlane: "XY", sketchZMm: 0 }
+    );
+
+    const headText = (cfg.signHeadline || "WORKSHOP").trim();
+    if (headText) {
+      const hId = `wiz-sg-h1-${stamp}-${seq++}`;
+      shapes.push({
+        id: hId,
+        name: `Sign Headline: ${headText}`,
+        kind: "text",
+        visible: true,
+        xMm: 0,
+        yMm: cfg.signSubtitle.trim() ? round2(hh * 0.14) : 0,
+        widthMm: round2(W * 0.68),
+        heightMm: round2(Math.min(H * 0.28, 42)),
+        rotationDeg: 0,
+        cornerRadiusMm: 0,
+        sides: 4,
+        text: headText,
+        depthMm: 3.2,
+        role: "vcarve",
+        sketchPlane: "XY",
+        sketchZMm: 0,
+      });
+      textIds.push(hId);
+    }
+
+    const subText = cfg.signSubtitle.trim();
+    if (subText) {
+      const sId = `wiz-sg-h2-${stamp}-${seq++}`;
+      shapes.push({
+        id: sId,
+        name: `Sign Subtitle: ${subText}`,
+        kind: "text",
+        visible: true,
+        xMm: 0,
+        yMm: round2(-hh * 0.28),
+        widthMm: round2(W * 0.46),
+        heightMm: round2(Math.min(H * 0.15, 22)),
+        rotationDeg: 0,
+        cornerRadiusMm: 0,
+        sides: 4,
+        text: subText,
+        depthMm: 2.2,
+        role: "vcarve",
+        sketchPlane: "XY",
+        sketchZMm: 0,
+      });
+      textIds.push(sId);
+    }
+
+    const khIds: string[] = [];
+    if (cfg.signIncludeKeyhole) {
+      const khId = `wiz-sg-kh-${stamp}-${seq++}`;
+      shapes.push({
+        id: khId,
+        name: "Back-Side Keyhole Slot",
+        kind: "polyline",
+        visible: true,
+        xMm: 0,
+        yMm: 0,
+        widthMm: 10,
+        heightMm: 16,
+        rotationDeg: 0,
+        cornerRadiusMm: 0,
+        sides: 2,
+        points: [[0, round2(hh - borderW * 1.4 - 14)], [0, round2(hh - borderW * 1.4)]],
+        depthMm: 9.5,
+        role: "carve",
+        sketchPlane: "XY",
+        sketchZMm: 0,
+      });
+      khIds.push(khId);
+    }
+
+    const ops: WoodworkingOperationSpec[] = [
+      { name: "1. Carve Recessed Sign Background (Leaves Raised Border & Letters)", strategy: "Pocket2D", toolNumber: 4, maxCutDepthMm: 3.0, rampEnabled: true, selectedSketchIds: [innerId] },
+      { name: "2. V-Carve Crisp Sign Lettering & Border Bevel (60° V-Bit)", strategy: "VCarve", toolNumber: 15, maxCutDepthMm: 3.5, selectedSketchIds: [...textIds, innerId] },
+    ];
+    if (khIds.length > 0) {
+      ops.push({ name: "3. Back-Side Safe Keyhole Hanger (Flip Board)", strategy: "Keyhole", toolNumber: 21, maxCutDepthMm: 9.5, selectedSketchIds: khIds });
+    }
+    ops.push({
+      name: `4. Cut ${cfg.signShape.toUpperCase()} Plaque Perimeter (Tabs)`,
+      strategy: "Contour2D",
+      toolNumber: 1,
+      maxCutDepthMm: round2(jobThick + 0.3),
+      tabsEnabled: true,
+      tabCount: 4,
+      tabHeightMm: 2.5,
+      rampEnabled: true,
+      selectedSketchIds: [outerId],
+    });
+
+    return {
+      summary: `${W}×${H} mm ${cfg.signShape.toUpperCase()} Sign Plaque · "${headText}" + Raised Border${cfg.signIncludeKeyhole ? " + Keyhole" : ""}`,
+      notes: [
+        "Paint or mask the board before V-carving, then sand the top face after carving for razor-sharp high-contrast raised borders & letters!",
+        "Disable the Keyhole op on the front pass, flip the finished sign, and run the safe keyhole hanger on the back.",
+      ],
+      shapes,
+      boundsW: W,
+      boundsD: H,
+      payload: {
+        title: `Sign Plaque (${cfg.signShape} · ${headText})`,
+        jobPatch: { widthMm: W + 24, depthMm: H + 24, thicknessMm: jobThick, material: "Hardwood" },
         shapes,
         operations: ops,
         replaceExisting: true,

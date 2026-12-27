@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { JobConfig } from "../camEngine";
 import { SolidModelNode } from "../solidCsg";
 import { UI } from "../uiTheme";
@@ -16,16 +16,22 @@ import { DogboneStyle, WoodworkingSendPayload } from "./woodworkingTypes";
 interface PlywoodStudioPageProps {
   job: JobConfig;
   solidModels: SolidModelNode[];
+  incomingBuilder?: { seq: number; builder: PlywoodBuilderKind } | null;
   onSendPayload: (payload: WoodworkingSendPayload) => void;
+  onOpenCutList?: (items: Array<{ label: string; widthMm: number; depthMm: number; thicknessMm: number; qty: number }>, sheetW: number, sheetD: number) => void;
 }
 
 const BUILDER_CARDS: Array<{ id: PlywoodBuilderKind; title: string; subtitle: string; badge: string }> = [
   { id: "fingerBox", title: "Finger-Joint Box", subtitle: "Interlocking tabs, lid & dividers", badge: "JOINERY" },
   { id: "cabinet", title: "Cabinet Carcass", subtitle: "Stopped dados + 32mm shelf pins", badge: "CABINET" },
+  { id: "drawerBox", title: "Drawer Box", subtitle: "Bottom groove + Blum notches", badge: "DRAWER" },
+  { id: "shakerDoor", title: "Shaker Door", subtitle: "Stepped panel + 35mm hinges", badge: "DOOR" },
+  { id: "frenchCleat", title: "French Cleat Rack", subtitle: "45° wall cleat + drill/clamp bays", badge: "STORAGE" },
+  { id: "tambourDoor", title: "Tambour Roll-Top", subtitle: "Linked slats + 90° curved track", badge: "ROLLTOP" },
   { id: "slottedFurniture", title: "Slotted Furniture", subtitle: "Cross-lap stool, stand & organizer", badge: "FLAT-PACK" },
   { id: "waffleSlicer", title: "3D Waffle Slicer", subtitle: "Ribbed interlocking 3D slices", badge: "SLICER" },
   { id: "vFoldBox", title: "90° V-Groove Fold", subtitle: "Seamless grain-wrapped mitre box", badge: "V-FOLD" },
-  { id: "kerfBend", title: "Kerf / Living Hinge", subtitle: "Flexible bendable plywood slits", badge: "FLEX" },
+  { id: "kerfBend", title: "Kerf / Living Hinge", subtitle: "V-groove kerf bend & flex slits", badge: "FLEX" },
   { id: "toleranceComb", title: "Fit Tolerance Comb", subtitle: "5-slot scrap plywood gauge", badge: "TEST" },
 ];
 
@@ -38,13 +44,23 @@ const SHEET_PRESETS: Array<{ label: string; w: number; d: number }> = [
   { label: "2440 × 1220", w: 2440, d: 1220 },
 ];
 
-export const PlywoodStudioPage: React.FC<PlywoodStudioPageProps> = ({ job, solidModels, onSendPayload }) => {
+export const PlywoodStudioPage: React.FC<PlywoodStudioPageProps> = ({ job, solidModels, incomingBuilder, onSendPayload, onOpenCutList }) => {
   const [cfg, setCfg] = useState<PlywoodConfig>(() => ({
     ...DEFAULT_PLYWOOD_CONFIG,
     sheetWidthMm: Math.max(300, job.widthMm),
     sheetDepthMm: Math.max(300, job.depthMm),
     thicknessMm: Math.max(3, Math.min(30, job.thicknessMm)),
+    ...(incomingBuilder ? { builder: incomingBuilder.builder } : {}),
   }));
+  const lastIncomingBuilderRef = useRef<number>(incomingBuilder?.seq ?? 0);
+  useEffect(() => {
+    if (!incomingBuilder || incomingBuilder.seq === lastIncomingBuilderRef.current) return;
+    lastIncomingBuilderRef.current = incomingBuilder.seq;
+    setCfg((c) => ({ ...c, builder: incomingBuilder.builder }));
+    setActiveSheetIdx(0);
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+  }, [incomingBuilder]);
   const [viewMode, setViewMode] = useState<"sheet" | "iso3d">("sheet");
   const [activeSheetIdx, setActiveSheetIdx] = useState(0);
   const [hoveredPartId, setHoveredPartId] = useState<string | null>(null);
@@ -160,6 +176,34 @@ export const PlywoodStudioPage: React.FC<PlywoodStudioPageProps> = ({ job, solid
                         boxDepthMm: Math.max(cfg.boxDepthMm, 220),
                         boxHeightMm: 420,
                       });
+                    } else if (b.id === "drawerBox") {
+                      patch({
+                        builder: b.id,
+                        boxWidthMm: 380,
+                        boxDepthMm: 420,
+                        boxHeightMm: 140,
+                      });
+                    } else if (b.id === "shakerDoor") {
+                      patch({
+                        builder: b.id,
+                        boxWidthMm: 380,
+                        boxHeightMm: 520,
+                        thicknessMm: Math.max(18, cfg.thicknessMm),
+                      });
+                    } else if (b.id === "frenchCleat") {
+                      patch({
+                        builder: b.id,
+                        boxWidthMm: 420,
+                        boxDepthMm: 180,
+                        boxHeightMm: 220,
+                      });
+                    } else if (b.id === "tambourDoor") {
+                      patch({
+                        builder: b.id,
+                        boxWidthMm: 340,
+                        boxDepthMm: 260,
+                        boxHeightMm: 280,
+                      });
                     } else {
                       patch({ builder: b.id });
                     }
@@ -255,21 +299,75 @@ export const PlywoodStudioPage: React.FC<PlywoodStudioPageProps> = ({ job, solid
             DIMENSIONS &amp; JOINERY
           </div>
           {cfg.builder !== "toleranceComb" && (
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6, marginBottom: 8 }}>
+            <div style={{ display: "grid", gridTemplateColumns: cfg.builder === "shakerDoor" || cfg.builder === "kerfBend" ? "1fr 1fr" : "1fr 1fr 1fr", gap: 6, marginBottom: 8 }}>
               <label style={UI.label}>
                 W (mm)
                 <input type="number" min={40} max={2400} value={cfg.boxWidthMm} onChange={(e) => patch({ boxWidthMm: Number(e.target.value) || 200 })} style={UI.input} />
               </label>
-              <label style={UI.label}>
-                D (mm)
-                <input type="number" min={40} max={2400} value={cfg.boxDepthMm} onChange={(e) => patch({ boxDepthMm: Number(e.target.value) || 150 })} style={UI.input} />
-              </label>
+              {cfg.builder !== "shakerDoor" && (
+                <label style={UI.label}>
+                  D (mm)
+                  <input type="number" min={40} max={2400} value={cfg.boxDepthMm} onChange={(e) => patch({ boxDepthMm: Number(e.target.value) || 150 })} style={UI.input} />
+                </label>
+              )}
               {cfg.builder !== "kerfBend" && (
                 <label style={UI.label}>
                   H (mm)
                   <input type="number" min={30} max={2400} value={cfg.boxHeightMm} onChange={(e) => patch({ boxHeightMm: Number(e.target.value) || 120 })} style={UI.input} />
                 </label>
               )}
+            </div>
+          )}
+
+          {cfg.builder === "drawerBox" && (
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+              <label style={UI.label}>
+                Corner Joinery
+                <select value={cfg.drawerJoint} onChange={(e) => patch({ drawerJoint: e.target.value as "rabbet" | "finger" })} style={UI.input}>
+                  <option value="rabbet">CNC Rabbeted</option>
+                  <option value="finger">Finger-Jointed</option>
+                </select>
+              </label>
+              <label style={UI.label}>
+                Bottom Ply (mm)
+                <input type="number" min={4} max={12} step={0.5} value={cfg.drawerBottomThickMm} onChange={(e) => patch({ drawerBottomThickMm: Number(e.target.value) || 6 })} style={UI.input} />
+              </label>
+              <label style={UI.label}>
+                Pull Spacing (mm, 0=off)
+                <input type="number" min={0} max={320} step={16} value={cfg.drawerPullSpacingMm} onChange={(e) => patch({ drawerPullSpacingMm: Number(e.target.value) })} style={UI.input} />
+              </label>
+              <label style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 11, color: "var(--hc-text, #cbd5e1)" }}>
+                <input type="checkbox" checked={cfg.drawerUndermountNotches} onChange={(e) => patch({ drawerUndermountNotches: e.target.checked })} />
+                Blum Undermount Notches
+              </label>
+            </div>
+          )}
+
+          {cfg.builder === "shakerDoor" && (
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+              <label style={UI.label}>
+                Stile / Rail W (mm)
+                <input type="number" min={30} max={120} value={cfg.shakerStileWidthMm} onChange={(e) => patch({ shakerStileWidthMm: Number(e.target.value) || 58 })} style={UI.input} />
+              </label>
+              <label style={UI.label}>
+                Panel Pocket Depth
+                <input type="number" min={2} max={14} step={0.5} value={cfg.shakerPanelDepthMm} onChange={(e) => patch({ shakerPanelDepthMm: Number(e.target.value) || 6.5 })} style={UI.input} />
+              </label>
+              <label style={UI.label}>
+                Hinge Edge
+                <select value={cfg.shakerHingeSide} onChange={(e) => patch({ shakerHingeSide: e.target.value as "left" | "right" })} style={UI.input}>
+                  <option value="left">Left Hinged</option>
+                  <option value="right">Right Hinged</option>
+                </select>
+              </label>
+              <label style={UI.label}>
+                Pull Spacing (mm)
+                <input type="number" min={0} max={320} step={16} value={cfg.shakerPullSpacingMm} onChange={(e) => patch({ shakerPullSpacingMm: Number(e.target.value) })} style={UI.input} />
+              </label>
+              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "var(--hc-text, #cbd5e1)", gridColumn: "1 / -1" }}>
+                <input type="checkbox" checked={cfg.shakerEuroHinges} onChange={(e) => patch({ shakerEuroHinges: e.target.checked })} />
+                Bore Back-Side 35 mm European Cup Hinges (+ pilot holes)
+              </label>
             </div>
           )}
 
@@ -314,6 +412,42 @@ export const PlywoodStudioPage: React.FC<PlywoodStudioPageProps> = ({ job, solid
                   32mm Shelf Pins
                 </label>
               </div>
+            </div>
+          )}
+
+          {cfg.builder === "frenchCleat" && (
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+              <label style={{ ...UI.label, gridColumn: "1 / -1" }}>
+                Tool Storage Style
+                <select value={cfg.cleatRackPreset} onChange={(e) => patch({ cleatRackPreset: e.target.value as PlywoodConfig["cleatRackPreset"] })} style={UI.input}>
+                  <option value="drillHolster">Cordless Drill / Driver Holster Rack</option>
+                  <option value="clampRack">Parallel / F-Clamp &amp; Mallet Rack</option>
+                  <option value="shopShelf">Heavy-Duty French Cleat Shop Shelf</option>
+                </select>
+              </label>
+              {cfg.cleatRackPreset !== "shopShelf" && (
+                <label style={{ ...UI.label, gridColumn: "1 / -1" }}>
+                  Tool Bays / Slots
+                  <input type="number" min={2} max={8} value={cfg.cleatSlotCount} onChange={(e) => patch({ cleatSlotCount: Number(e.target.value) || 4 })} style={UI.input} />
+                </label>
+              )}
+            </div>
+          )}
+
+          {cfg.builder === "tambourDoor" && (
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+              <label style={UI.label}>
+                Slat Width (mm)
+                <input type="number" min={10} max={32} value={cfg.tambourSlatWidthMm} onChange={(e) => patch({ tambourSlatWidthMm: Number(e.target.value) || 18 })} style={UI.input} />
+              </label>
+              <label style={UI.label}>
+                Slat Count
+                <input type="number" min={6} max={28} value={cfg.tambourSlatCount} onChange={(e) => patch({ tambourSlatCount: Number(e.target.value) || 14 })} style={UI.input} />
+              </label>
+              <label style={{ ...UI.label, gridColumn: "1 / -1" }}>
+                90° Curved Track Radius (mm)
+                <input type="number" min={30} max={140} value={cfg.tambourTrackRadiusMm} onChange={(e) => patch({ tambourTrackRadiusMm: Number(e.target.value) || 65 })} style={UI.input} />
+              </label>
             </div>
           )}
 
@@ -370,26 +504,75 @@ export const PlywoodStudioPage: React.FC<PlywoodStudioPageProps> = ({ job, solid
 
           {cfg.builder === "kerfBend" && (
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-              <label style={UI.label}>
-                Pattern
+              <label style={{ ...UI.label, gridColumn: "1 / -1" }}>
+                Kerf-Bend Bit &amp; Pattern
                 <select value={cfg.kerfPattern} onChange={(e) => patch({ kerfPattern: e.target.value as PlywoodConfig["kerfPattern"] })} style={UI.input}>
-                  <option value="straight">Straight Slits</option>
-                  <option value="wave">Wave Slits</option>
-                  <option value="honeycomb">Honeycomb Flex</option>
+                  <option value="vGrooveBend">Back-Side V-Groove Kerf Bit (Seamless Front)</option>
+                  <option value="flatGrooveBend">Back-Side Straight Relief Kerf Grooves</option>
+                  <option value="straight">Through Living Hinge: Straight Slits</option>
+                  <option value="wave">Through Living Hinge: Wave Slits</option>
+                  <option value="honeycomb">Through Living Hinge: Honeycomb Flex</option>
                 </select>
               </label>
+
+              {cfg.kerfPattern === "vGrooveBend" && (
+                <label style={{ ...UI.label, gridColumn: "1 / -1" }}>
+                  Kerf-Bending V-Bit Angle
+                  <select value={cfg.kerfVBitAngleDeg} onChange={(e) => patch({ kerfVBitAngleDeg: Number(e.target.value) as PlywoodConfig["kerfVBitAngleDeg"] })} style={UI.input}>
+                    <option value={15}>15° Kerf-Bend V-Bit (Ultra-Smooth Curve)</option>
+                    <option value={20}>20° Kerf-Bend V-Bit</option>
+                    <option value={30}>30° V-Bit (Standard Plywood Bend)</option>
+                    <option value={45}>45° V-Bit (Tight Corner Bend)</option>
+                    <option value={60}>60° V-Bit</option>
+                    <option value={90}>90° V-Bit (Sharp Mitre Fold)</option>
+                  </select>
+                </label>
+              )}
+
               <label style={UI.label}>
-                Flex Zone W (mm)
-                <input type="number" min={20} max={800} value={cfg.kerfBendZoneMm} onChange={(e) => patch({ kerfBendZoneMm: Number(e.target.value) || 100 })} style={UI.input} />
+                Target Bend Angle (°)
+                <input type="number" min={15} max={220} step={5} value={cfg.kerfBendAngleDeg} onChange={(e) => patch({ kerfBendAngleDeg: Number(e.target.value) || 90 })} style={UI.input} />
               </label>
               <label style={UI.label}>
                 Target Bend R (mm)
-                <input type="number" min={15} max={400} value={cfg.kerfBendRadiusMm} onChange={(e) => patch({ kerfBendRadiusMm: Number(e.target.value) || 55 })} style={UI.input} />
+                <input type="number" min={20} max={500} value={cfg.kerfBendRadiusMm} onChange={(e) => patch({ kerfBendRadiusMm: Number(e.target.value) || 90 })} style={UI.input} />
               </label>
-              <label style={UI.label}>
-                Slit Pitch (mm)
-                <input type="number" min={3} max={25} step={0.5} value={cfg.kerfSlitPitchMm} onChange={(e) => patch({ kerfSlitPitchMm: Number(e.target.value) || 6 })} style={UI.input} />
-              </label>
+
+              {(cfg.kerfPattern === "vGrooveBend" || cfg.kerfPattern === "flatGrooveBend") ? (
+                <>
+                  <label style={UI.label}>
+                    Remaining Skin (mm)
+                    <input type="number" min={0.5} max={5} step={0.1} value={cfg.kerfSkinMm} onChange={(e) => patch({ kerfSkinMm: Number(e.target.value) || 1.5 })} style={UI.input} />
+                  </label>
+                  <label style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 11, color: "var(--hc-text, #cbd5e1)" }}>
+                    <input type="checkbox" checked={cfg.kerfAutoCalc} onChange={(e) => patch({ kerfAutoCalc: e.target.checked })} />
+                    Auto-Calc Groove Pitch
+                  </label>
+                  {!cfg.kerfAutoCalc && (
+                    <>
+                      <label style={UI.label}>
+                        Flex Zone W (mm)
+                        <input type="number" min={20} max={800} value={cfg.kerfBendZoneMm} onChange={(e) => patch({ kerfBendZoneMm: Number(e.target.value) || 140 })} style={UI.input} />
+                      </label>
+                      <label style={UI.label}>
+                        Groove Pitch (mm)
+                        <input type="number" min={3} max={40} step={0.5} value={cfg.kerfSlitPitchMm} onChange={(e) => patch({ kerfSlitPitchMm: Number(e.target.value) || 8 })} style={UI.input} />
+                      </label>
+                    </>
+                  )}
+                </>
+              ) : (
+                <>
+                  <label style={UI.label}>
+                    Flex Zone W (mm)
+                    <input type="number" min={20} max={800} value={cfg.kerfBendZoneMm} onChange={(e) => patch({ kerfBendZoneMm: Number(e.target.value) || 120 })} style={UI.input} />
+                  </label>
+                  <label style={UI.label}>
+                    Slit Pitch (mm)
+                    <input type="number" min={3} max={25} step={0.5} value={cfg.kerfSlitPitchMm} onChange={(e) => patch({ kerfSlitPitchMm: Number(e.target.value) || 6 })} style={UI.input} />
+                  </label>
+                </>
+              )}
             </div>
           )}
 
@@ -464,6 +647,27 @@ export const PlywoodStudioPage: React.FC<PlywoodStudioPageProps> = ({ job, solid
           >
             Send to 2D/3D Design Workspace (Editable)
           </button>
+          {onOpenCutList && (
+            <button
+              type="button"
+              onClick={() =>
+                onOpenCutList(
+                  buildOut.parts.map((p) => ({
+                    label: p.label,
+                    widthMm: p.widthMm,
+                    depthMm: p.heightMm,
+                    thicknessMm: p.assembly3d?.thicknessMm ?? cfg.thicknessMm,
+                    qty: 1,
+                  })),
+                  cfg.sheetWidthMm,
+                  cfg.sheetDepthMm
+                )
+              }
+              style={{ ...UI.btnSecondary, padding: "8px 12px", fontSize: 11.5, borderColor: "var(--hc-accent-secondary, #38bdf8)", color: "#7dd3fc" }}
+            >
+              Open in Cut-List &amp; Cost Optimizer →
+            </button>
+          )}
         </div>
       </div>
 
@@ -580,7 +784,9 @@ export const PlywoodStudioPage: React.FC<PlywoodStudioPageProps> = ({ job, solid
               </>
             ) : (
               <>
-                <span style={{ fontSize: 10.5, color: "#94a3b8", marginLeft: 2 }}>Explode:</span>
+                <span style={{ fontSize: 10.5, color: "#94a3b8", marginLeft: 2 }}>
+                  {cfg.builder === "vFoldBox" ? "Unfold:" : cfg.builder === "kerfBend" ? "Bend:" : "Explode:"}
+                </span>
                 <input
                   type="range"
                   min={0}
@@ -891,7 +1097,25 @@ export const PlywoodStudioPage: React.FC<PlywoodStudioPageProps> = ({ job, solid
               })}
             </svg>
           ) : (
-            <Plywood3DPreview solids={buildOut.solids3d} explodeAmount={explodeAmount} cameraTrigger={camTrigger} />
+            <Plywood3DPreview
+              parts={buildOut.parts}
+              builder={cfg.builder}
+              thicknessMm={cfg.thicknessMm}
+              vFoldMeta={
+                cfg.builder === "vFoldBox"
+                  ? {
+                      W: Math.max(50, cfg.boxWidthMm),
+                      D: Math.max(50, cfg.boxDepthMm),
+                      H: Math.max(30, cfg.boxHeightMm),
+                      t: Math.max(3, cfg.thicknessMm),
+                      skinMm: cfg.vFoldSkinMm,
+                    }
+                  : undefined
+              }
+              kerfMeta={buildOut.kerfBend3dMeta}
+              explodeAmount={explodeAmount}
+              cameraTrigger={camTrigger}
+            />
           )}
         </div>
 

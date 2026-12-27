@@ -66,6 +66,7 @@ interface Props {
   onSnapActiveToFloor: () => void;
   onOpenParameters: () => void;
   onDeleteActiveSolid: () => void;
+  onOpenWoodworking?: () => void;
 }
 
 /**
@@ -280,6 +281,20 @@ export const FusionTopRibbon: React.FC<Props> = (props) => {
           >
             PHOTO / RELIEF
           </button>
+          {props.onOpenWoodworking && (
+            <button
+              type="button"
+              onClick={props.onOpenWoodworking}
+              title="Open Plywood & Flat-Pack, Inlay Studio & Woodworking Wizards"
+              style={{
+                ...tabBtn(false),
+                color: "#fbbf24",
+                marginLeft: 4,
+              }}
+            >
+              WOODWORKING ↗
+            </button>
+          )}
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 11, color: "#9aa0a6" }}>

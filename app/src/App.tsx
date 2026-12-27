@@ -8332,7 +8332,7 @@ export default function App() {
             background: "#1c222d",
             borderLeft: "1px solid var(--hc-border, #242a34)",
             borderRight: "1px solid var(--hc-border, #242a34)",
-            display: "flex",
+            display: step === "woodworking" ? "none" : "flex",
             alignItems: "center",
             justifyContent: "center",
             userSelect: "none",
@@ -8694,6 +8694,7 @@ export default function App() {
                 );
               }}
               onOpenParameters={() => setShowParamsModal(true)}
+              onOpenWoodworking={() => setStep("woodworking")}
               onDeleteActiveSolid={() => {
                 const targetId = activeSolidId || solidModels[0]?.id;
                 if (!targetId) return;
@@ -9828,7 +9829,7 @@ export default function App() {
           )}
 
           {/* Floating Top-Right 3D Camera Preset Bar */}
-          {step !== "layout" && (
+          {step !== "layout" && step !== "woodworking" && (
             <div
               style={{
                 position: "absolute",
@@ -9867,8 +9868,8 @@ export default function App() {
             </div>
           )}
 
-          {/* Floating Bottom Display & Material Sphere Dock */}
-          {(step !== "layout" || (designMode === "model3d" && !isSketchingIn3d)) && (
+          {/* Floating Bottom Display & Material Sphere Dock (Relief/Toolpaths/Simulate only; FusionViewportControls owns Design) */}
+          {step !== "layout" && step !== "woodworking" && (
             <div
               style={{
                 position: "absolute",
@@ -9949,8 +9950,8 @@ export default function App() {
             </div>
           )}
 
-          {/* Lower-Right 3D Mesh Export Pill (.STL / .3MF) */}
-          {(step !== "layout" || (designMode === "model3d" && !isSketchingIn3d)) && (
+          {/* Lower-Right 3D Mesh Export Pill (.STL / .3MF) (Design uses top ribbon INSERT / EXPORT so timeline stays clear) */}
+          {step !== "layout" && step !== "woodworking" && (
             <div
               style={{
                 position: "absolute",

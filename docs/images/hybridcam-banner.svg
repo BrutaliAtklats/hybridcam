@@ -1,0 +1,154 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0a0e16" />
+      <stop offset="55%" stop-color="#111827" />
+      <stop offset="100%" stop-color="#0b1322" />
+    </linearGradient>
+    <radialGradient id="cyanGlow" cx="72%" cy="46%" r="42%">
+      <stop offset="0%" stop-color="#0ea5e9" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#0ea5e9" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="amberGlow" cx="24%" cy="76%" r="36%">
+      <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#f59e0b" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="accentBar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#38bdf8" />
+      <stop offset="60%" stop-color="#2563eb" />
+      <stop offset="100%" stop-color="#f59e0b" />
+    </linearGradient>
+    <linearGradient id="woodTop" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#e2b987" />
+      <stop offset="100%" stop-color="#c69258" />
+    </linearGradient>
+    <linearGradient id="woodLeft" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#b9834b" />
+      <stop offset="100%" stop-color="#8b5d31" />
+    </linearGradient>
+    <linearGradient id="woodRight" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#d29f68" />
+      <stop offset="100%" stop-color="#a2713e" />
+    </linearGradient>
+    <pattern id="isoGrid" width="60" height="34.64" patternUnits="userSpaceOnUse">
+      <path d="M0 17.32 L30 0 L60 17.32 L30 34.64 Z" fill="none" stroke="#334155" stroke-width="0.7" opacity="0.38" />
+    </pattern>
+  </defs>
+
+  <!-- Background & Blueprint Grid -->
+  <rect width="1280" height="640" fill="url(#bgGrad)" />
+  <rect width="1280" height="640" fill="url(#isoGrid)" />
+  <rect width="1280" height="640" fill="url(#cyanGlow)" />
+  <rect width="1280" height="640" fill="url(#amberGlow)" />
+
+  <!-- Subtle Top/Bottom Frame Lines -->
+  <rect x="24" y="24" width="1232" height="592" rx="18" fill="none" stroke="#1e293b" stroke-width="1.5" />
+
+  <!-- LEFT SIDE: Brand Typography & Value Proposition -->
+  <g transform="translate(76, 128)">
+    <!-- Release Pill -->
+    <rect x="0" y="0" width="322" height="30" rx="15" fill="rgba(56,189,248,0.14)" stroke="#38bdf8" stroke-opacity="0.45" />
+    <circle cx="18" cy="15" r="4.5" fill="#22c55e" />
+    <text x="32" y="19.5" fill="#7dd3fc" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="13" font-weight="700" letter-spacing="0.4">
+      100% OFFLINE · FREE FOR HOBBYISTS
+    </text>
+
+    <!-- Main Logo Wordmark -->
+    <text x="0" y="114" fill="#f8fafc" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="78" font-weight="800" letter-spacing="-1.5">
+      Hybrid<tspan fill="#38bdf8">CAM</tspan>
+    </text>
+
+    <!-- Gradient Accent Rule -->
+    <rect x="2" y="132" width="230" height="5" rx="2.5" fill="url(#accentBar)" />
+
+    <!-- Tagline -->
+    <text x="0" y="176" fill="#cbd5e1" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="22" font-weight="600">
+      Parametric CAD · Woodworking Suite · 3D Relief · GRBL CNC
+    </text>
+    <text x="0" y="210" fill="#94a3b8" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="16">
+      Built with Rust + Tauri + Three.js · Windows 64-bit &amp; 32-bit (Win7+)
+    </text>
+
+    <!-- Feature Feature Pills -->
+    <g transform="translate(0, 250)" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="13.5" font-weight="700">
+      <rect x="0" y="0" width="248" height="38" rx="9" fill="#162032" stroke="#38bdf8" stroke-opacity="0.4" />
+      <text x="16" y="24" fill="#e0f2fe">▤ Plywood Nesting + Dogbones</text>
+
+      <rect x="262" y="0" width="236" height="38" rx="9" fill="#231c14" stroke="#f59e0b" stroke-opacity="0.5" />
+      <text x="278" y="24" fill="#fef3c7">❖ V-Carve &amp; Bowtie Inlays</text>
+
+      <rect x="0" y="50" width="248" height="38" rx="9" fill="#13241c" stroke="#22c55e" stroke-opacity="0.45" />
+      <text x="16" y="74" fill="#dcfce7">⚙ 15 Toolpaths + Dexel Sim</text>
+
+      <rect x="262" y="50" width="236" height="38" rx="9" fill="#1c1930" stroke="#818cf8" stroke-opacity="0.45" />
+      <text x="278" y="74" fill="#e0e7ff">▶ Direct USB GRBL Control</text>
+    </g>
+  </g>
+
+  <!-- RIGHT SIDE: Technical CNC Showcase Cards -->
+  <!-- Card 1: Isometric Interlocking Plywood Finger-Joint Box + Toolpath -->
+  <g transform="translate(710, 74)">
+    <rect x="0" y="0" width="500" height="295" rx="14" fill="#0d131f" stroke="#253247" stroke-width="1.5" />
+    <text x="20" y="28" fill="#7dd3fc" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="12" font-weight="700" letter-spacing="1">
+      PARAMETRIC 3D CAD &amp; FLAT-PACK PLYWOOD
+    </text>
+
+    <!-- CNC Toolpath Glow Ring -->
+    <polygon points="250,62 410,142 250,222 90,142" fill="none" stroke="#38bdf8" stroke-width="2" stroke-dasharray="7 5" opacity="0.7" />
+    <polygon points="250,74 394,146 250,218 106,146" fill="none" stroke="#4ade80" stroke-width="1.4" opacity="0.55" />
+
+    <!-- Isometric Finger-Jointed Plywood Box -->
+    <g transform="translate(250, 152)">
+      <!-- Left Face -->
+      <polygon points="-104,-26 0,26 0,104 -104,52" fill="url(#woodLeft)" stroke="#1e293b" stroke-width="1.4" />
+      <!-- Right Face -->
+      <polygon points="0,26 104,-26 104,52 0,104" fill="url(#woodRight)" stroke="#1e293b" stroke-width="1.4" />
+      <!-- Top Open Rim -->
+      <polygon points="0,-78 104,-26 0,26 -104,-26" fill="url(#woodTop)" stroke="#1e293b" stroke-width="1.4" />
+      <!-- Inner Hollow Cavity -->
+      <polygon points="0,-62 82,-21 0,20 -82,-21" fill="#1e1711" stroke="#785028" stroke-width="1.2" />
+      <!-- Finger Joint Notches along Front Corner -->
+      <rect x="-5" y="34" width="10" height="12" fill="#e2b987" opacity="0.9" />
+      <rect x="-5" y="58" width="10" height="12" fill="#e2b987" opacity="0.9" />
+      <rect x="-5" y="82" width="10" height="12" fill="#e2b987" opacity="0.9" />
+      <!-- Highlighted Dogbone Corner Indicators -->
+      <circle cx="-82" cy="-21" r="5" fill="#38bdf8" stroke="#fff" stroke-width="1.2" />
+      <circle cx="82" cy="-21" r="5" fill="#38bdf8" stroke="#fff" stroke-width="1.2" />
+      <circle cx="0" cy="20" r="5" fill="#38bdf8" stroke="#fff" stroke-width="1.2" />
+    </g>
+
+    <!-- Floating CNC Endmill Indicator -->
+    <g transform="translate(362, 54)">
+      <rect x="-8" y="0" width="16" height="30" rx="2" fill="#94a3b8" stroke="#e2e8f0" stroke-width="1" />
+      <rect x="-8" y="30" width="16" height="40" fill="#cbd5e1" stroke="#475569" stroke-width="1" />
+      <path d="M-8 38 L8 46 M-8 50 L8 58 M-8 62 L8 69" stroke="#334155" stroke-width="2" />
+      <circle cx="0" cy="72" r="5" fill="#38bdf8" opacity="0.85" />
+    </g>
+  </g>
+
+  <!-- Card 2: V-Carve Inlay Cross-Section Cutaway -->
+  <g transform="translate(710, 386)">
+    <rect x="0" y="0" width="500" height="184" rx="14" fill="#0d131f" stroke="#253247" stroke-width="1.5" />
+    <text x="20" y="28" fill="#fbbf24" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="12" font-weight="700" letter-spacing="1">
+      TAPERED V-CARVE INLAY ENGINE (3:2:1 GLUE-GAP MATH)
+    </text>
+
+    <!-- Walnut Base Board with V-Pocket -->
+    <path d="M 38 92 H 158 L 194 148 H 306 L 342 92 H 462 V 166 H 38 Z" fill="#4b2e1e" stroke="#94a3b8" stroke-width="1.4" />
+    <!-- Bottom Glue Gap Zone -->
+    <polygon points="184,132 316,132 306,148 194,148" fill="rgba(56,189,248,0.35)" stroke="#38bdf8" stroke-dasharray="4 3" stroke-width="1.2" />
+    <!-- Hard Maple Male Plug Wedged Tight -->
+    <path d="M 90 50 H 410 V 72 H 355 L 316 132 H 184 L 145 72 H 90 Z" fill="#e6c999" stroke="#f59e0b" stroke-width="1.8" />
+    <!-- Flush Trim Line -->
+    <line x1="28" y1="92" x2="472" y2="92" stroke="#4ade80" stroke-width="1.5" stroke-dasharray="6 4" />
+    <text x="250" y="65" fill="#1e293b" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="11.5" font-weight="800" text-anchor="middle">
+      MAPLE MALE PLUG (AUTO-MIRRORED)
+    </text>
+    <text x="250" y="144" fill="#e0f2fe" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="10.5" font-weight="700" text-anchor="middle">
+      Glue Gap: 1.7 mm
+    </text>
+    <text x="456" y="86" fill="#4ade80" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="10.5" font-weight="700" text-anchor="end">
+      Flush Trim Z=0
+    </text>
+  </g>
+</svg>

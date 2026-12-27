@@ -79,7 +79,7 @@ export const FusionViewportControls: React.FC<Props> = ({
       <div
         style={{
           position: "absolute",
-          top: 94,
+          top: 112,
           right: 14,
           zIndex: 30,
           width: 96,

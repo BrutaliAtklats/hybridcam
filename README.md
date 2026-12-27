@@ -9,7 +9,7 @@
 [![Latest Release](https://img.shields.io/github/v/release/BrutaliAtklats/hybridcam?style=for-the-badge&color=0284c7)](https://github.com/BrutaliAtklats/hybridcam/releases/latest)
 [![CI Build & Tests](https://img.shields.io/github/actions/workflow/status/BrutaliAtklats/hybridcam/ci.yml?branch=main&style=for-the-badge&label=CI%20Build)](https://github.com/BrutaliAtklats/hybridcam/actions)
 [![Downloads](https://img.shields.io/github/downloads/BrutaliAtklats/hybridcam/total?style=for-the-badge&color=16a34a)](https://github.com/BrutaliAtklats/hybridcam/releases/latest)
-[![Platform](https://img.shields.io/badge/Windows-64--bit%20%26%2032--bit%20(Win7%2B)-f59e0b?style=for-the-badge)](https://github.com/BrutaliAtklats/hybridcam/releases/latest)
+[![Platform](https://img.shields.io/badge/Windows%20%7C%20macOS%20%7C%20Linux-Win64%20%2F%20Win32%20%2F%20Apple%20Silicon%20%2F%20x64-f59e0b?style=for-the-badge)](https://github.com/BrutaliAtklats/hybridcam/releases/latest)
 [![Built With](https://img.shields.io/badge/Rust%20%2B%20Tauri%20%2B%20Three.js-1e293b?style=for-the-badge)](https://github.com/BrutaliAtklats/hybridcam)
 [![License](https://img.shields.io/badge/Personal%20%26%20Hobbyist-Free-22c55e?style=for-the-badge)](LICENSE)
 
@@ -27,6 +27,8 @@ Download the latest portable zip from **[GitHub Releases](https://github.com/Bru
 |---|---|---|
 | **Windows 64-bit Portable** | Windows 10 / 11 modern PCs | [**Download Win64 Portable (.zip)**](https://github.com/BrutaliAtklats/hybridcam/releases/latest/download/HybridCAM-v0.2.0-Windows-64bit-Portable.zip) |
 | **Windows 32-bit Portable** | Older shop PCs & **Windows 7+ (x86)** | [**Download Win32 / Win7+ Portable (.zip)**](https://github.com/BrutaliAtklats/hybridcam/releases/latest/download/HybridCAM-v0.2.0-Windows-32bit-Win7-Portable.zip) |
+| **macOS Apple Silicon** | M1 / M2 / M3 / M4 Macs | [**Download macOS (.dmg)**](https://github.com/BrutaliAtklats/hybridcam/releases/latest/download/HybridCAM-v0.2.0-macOS-AppleSilicon.dmg) |
+| **Linux x86_64** | Ubuntu / Debian / Arch / Fedora | [**Download Linux (.tar.gz)**](https://github.com/BrutaliAtklats/hybridcam/releases/latest/download/HybridCAM-v0.2.0-Linux-x86_64.tar.gz) |
 
 Or install via **Scoop** on Windows:
 ```powershell

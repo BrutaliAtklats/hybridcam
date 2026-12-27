@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Free CNC Plywood Finger-Joint Box SVG &amp; DXF Generator (With Dogbones) — HybridCAM</title>
+  <meta name="description" content="Free online CNC plywood finger-joint box generator with automatic dogbone corner reliefs. Enter measured plywood thickness &amp; tolerance and download cut-ready SVG or DXF." />
+  <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
+  <link rel="canonical" href="https://brutaliatklats.github.io/hybridcam/tools/finger-box-svg.html" />
+  <style>
+    :root { --bg:#0b0f17; --panel:#141a24; --border:#263142; --text:#f1f5f9; --muted:#94a3b8; --accent2:#38bdf8; }
+    * { box-sizing:border-box; margin:0; padding:0; }
+    body { font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,sans-serif; background:var(--bg); color:var(--text); line-height:1.55; }
+    a { color:var(--accent2); text-decoration:none; }
+    .container { max-width:1080px; margin:0 auto; padding:24px 20px 60px; }
+    header { display:flex; justify-content:space-between; align-items:center; padding-bottom:18px; border-bottom:1px solid var(--border); margin-bottom:24px; flex-wrap:wrap; gap:12px; }
+    .brand { font-weight:800; font-size:1.15rem; color:#fff; }
+    .brand span { color:var(--accent2); }
+    h1 { font-size:clamp(1.6rem,3.5vw,2.2rem); margin-bottom:8px; }
+    .sub { color:var(--muted); margin-bottom:20px; max-width:780px; }
+    .grid { display:grid; grid-template-columns:330px 1fr; gap:18px; }
+    @media (max-width:840px){ .grid{ grid-template-columns:1fr; } }
+    .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:18px; }
+    .fgrid { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:12px; }
+    label { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--muted); font-weight:600; }
+    input, select { background:#0d1117; border:1px solid #30363d; border-radius:7px; padding:8px 10px; color:#fff; font-size:13px; }
+    .btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:10px 14px; border-radius:8px; font-weight:700; font-size:13px; border:none; cursor:pointer; }
+    .btn-primary { background:linear-gradient(135deg,#0284c7,#2563eb); color:#fff; width:100%; }
+    .btn-sec { background:#1e293b; color:#e2e8f0; border:1px solid #334155; width:100%; margin-top:8px; }
+    .cta { margin-top:20px; background:linear-gradient(135deg,rgba(245,158,11,0.18),rgba(2,132,199,0.2)); border:1px solid #fbbf24; border-radius:12px; padding:18px; display:flex; justify-content:space-between; align-items:center; gap:14px; flex-wrap:wrap; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <a href="../" class="brand">Hybrid<span>CAM</span> · Free CNC Tools</a>
+      <div style="display:flex;gap:14px;font-size:13px;font-weight:600;flex-wrap:wrap;">
+        <a href="spoilboard-gcode.html">Spoilboard G-Code</a>
+        <a href="finger-box-svg.html" style="color:#fff;">Box SVG/DXF</a>
+        <a href="inlay-calculator.html">V-Carve Inlay</a>
+        <a href="feeds-speeds.html">Feeds &amp; Speeds</a>
+        <a href="../demo/" style="color:#fbbf24;">▶ Live Web Demo</a>
+      </div>
+    </header>
+
+    <h1>Free CNC Plywood Finger-Joint Box SVG &amp; DXF Generator</h1>
+    <p class="sub">Enter your caliper-measured plywood thickness, joint clearance, and router bit diameter to generate an interlocking box with <strong>automatic CNC Dogbone corner reliefs</strong> — download free SVG or DXF.</p>
+
+    <div class="grid">
+      <div class="card">
+        <div class="fgrid">
+          <label>Box Width W (mm)<input id="W" type="number" min="50" max="1000" value="200" oninput="render()" /></label>
+          <label>Box Depth D (mm)<input id="D" type="number" min="50" max="1000" value="150" oninput="render()" /></label>
+          <label>Box Height H (mm)<input id="H" type="number" min="40" max="800" value="100" oninput="render()" /></label>
+          <label>Plywood Thick (mm)<input id="T" type="number" min="3" max="30" step="0.1" value="12.0" oninput="render()" /></label>
+          <label>Fit Tolerance (mm)<input id="tol" type="number" min="-0.2" max="1" step="0.05" value="0.15" oninput="render()" /></label>
+          <label>Fingers (odd)<input id="fingers" type="number" min="3" max="15" step="2" value="5" oninput="render()" /></label>
+          <label>Router Bit Ø (mm)
+            <select id="bit" onchange="render()">
+              <option value="3.175">1/8" (3.18 mm)</option>
+              <option value="6.0">6.0 mm</option>
+              <option value="6.35" selected>1/4" (6.35 mm)</option>
+            </select>
+          </label>
+          <label>Corner Relief
+            <select id="dogbone" onchange="render()">
+              <option value="dogbone" selected>Dogbone (45°)</option>
+              <option value="none">None (Laser / Sharp)</option>
+            </select>
+          </label>
+        </div>
+        <label style="flex-direction:row;align-items:center;gap:8px;margin-bottom:14px;color:#e2e8f0;">
+          <input id="lid" type="checkbox" onchange="render()" /> Include Interlocking Top Lid
+        </label>
+        <button class="btn btn-primary" onclick="downloadSvg()">⬇ Download Cut-Ready .SVG</button>
+        <button class="btn btn-sec" onclick="downloadDxf()">⬇ Download CAD .DXF</button>
+      </div>
+
+      <div class="card">
+        <div id="info" style="font-size:12.5px;color:#93c5fd;font-weight:700;margin-bottom:10px;"></div>
+        <div style="background:#0b0f17;border:1px solid #1e293b;border-radius:10px;padding:10px;">
+          <svg id="svg" style="width:100%;height:360px;display:block;"></svg>
+        </div>
+      </div>
+    </div>
+
+    <div class="cta">
+      <div>
+        <div style="font-weight:800;font-size:15.5px;">Want Direct Tabbed G-Code, Cabinet Carcasses, 32mm Shelf Pins &amp; Multi-Sheet Nesting?</div>
+        <div style="font-size:13px;color:#cbd5e1;">Launch HybridCAM's full <strong>Plywood &amp; Flat-Pack Studio</strong> right in your browser or download the offline Windows app.</div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <a class="btn" style="background:#f59e0b;color:#0b0f17;" href="../demo/">▶ Launch Live Web Demo</a>
+        <a class="btn" style="background:#0284c7;color:#fff;" href="https://github.com/BrutaliAtklats/hybridcam/releases/latest">⬇ Download Desktop App</a>
+      </div>
+    </div>
+  </div>
+<script>
+let currentPanels = [];
+let totalW = 600, totalH = 400;
+
+function r2(n){ return Math.round(n * 100) / 100; }
+
+function dogboneRing(pts, style, bitDiam) {
+  if (style !== 'dogbone' || bitDiam <= 0.1 || pts.length < 4) return pts;
+  const r = bitDiam * 0.5 + 0.08;
+  const out = [];
+  const n = pts.length;
+  for (let i = 0; i < n; i++) {
+    const prev = pts[(i - 1 + n) % n], cur = pts[i], next = pts[(i + 1) % n];
+    const v1x = cur[0] - prev[0], v1y = cur[1] - prev[1], l1 = Math.hypot(v1x, v1y);
+    const v2x = next[0] - cur[0], v2y = next[1] - cur[1], l2 = Math.hypot(v2x, v2y);
+    if (l1 < 0.5 || l2 < 0.5) { out.push(cur); continue; }
+    const u1x = v1x / l1, u1y = v1y / l1, u2x = v2x / l2, u2y = v2y / l2;
+    const cross = u1x * u2y - u1y * u2x, dot = u1x * u2x + u1y * u2y;
+    if (cross < -0.5 && Math.abs(dot) < 0.5) {
+      const bx = u1x - u2x, by = u1y - u2y, bl = Math.max(1e-6, Math.hypot(bx, by));
+      const dx = bx / bl, dy = by / bl;
+      const cx = cur[0] + dx * r * 0.72, cy = cur[1] + dy * r * 0.72;
+      const baseAng = Math.atan2(dy, dx);
+      for (let s = 0; s <= 5; s++) {
+        const a = baseAng - Math.PI * 0.65 + (s / 5) * Math.PI * 1.3;
+        out.push([r2(cx + Math.cos(a) * r * 0.52), r2(cy + Math.sin(a) * r * 0.52)]);
+      }
+    } else out.push(cur);
+  }
+  return out;
+}
+
+function fingerEdge(x0, y0, x1, y1, cnt, t, startOut, tol) {
+  const dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy);
+  const ux = dx / len, uy = dy / len, nx = uy, ny = -ux;
+  const segs = Math.max(3, cnt % 2 === 0 ? cnt + 1 : cnt), sl = len / segs, ht = tol * 0.5;
+  const pts = [];
+  for (let i = 0; i < segs; i++) {
+    const isOut = startOut ? i % 2 === 0 : i % 2 === 1;
+    const a0 = i === 0 ? 0 : isOut ? i * sl + ht : i * sl - ht;
+    const a1 = i === segs - 1 ? len : isOut ? (i + 1) * sl - ht : (i + 1) * sl + ht;
+    const off = isOut ? t : 0;
+    pts.push([r2(x0 + ux * a0 + nx * off), r2(y0 + uy * a0 + ny * off)]);
+    pts.push([r2(x0 + ux * a1 + nx * off), r2(y0 + uy * a1 + ny * off)]);
+  }
+  return pts;
+}
+
+function makePanel(label, iw, ih, t, fx, fy, edges, tol, dog, bit) {
+  const raw = [];
+  const add = (ax, ay, bx, by, c, m) => {
+    if (m === 'flat') raw.push([r2(ax), r2(ay)]);
+    else raw.push(...fingerEdge(ax, ay, bx, by, c, t, m === 'out', tol));
+  };
+  add(0, 0, iw, 0, fx, edges.b);
+  add(iw, 0, iw, ih, fy, edges.r);
+  add(iw, ih, 0, ih, fx, edges.t);
+  add(0, ih, 0, 0, fy, edges.l);
+  const clean = [];
+  for (const p of raw) {
+    const pr = clean[clean.length - 1];
+    if (!pr || Math.hypot(p[0] - pr[0], p[1] - pr[1]) > 0.05) clean.push(p);
+  }
+  const rel = dogboneRing(clean, dog, bit);
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const [x, y] of rel) { minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y); }
+  return { label, w: r2(maxX - minX), h: r2(maxY - minY), pts: rel.map(([x, y]) => [r2(x - minX), r2(y - minY)]) };
+}
+
+function render() {
+  const W = Math.max(50, +document.getElementById('W').value || 200);
+  const D = Math.max(50, +document.getElementById('D').value || 150);
+  const H = Math.max(40, +document.getElementById('H').value || 100);
+  const t = Math.max(3, +document.getElementById('T').value || 12);
+  const tol = +document.getElementById('tol').value || 0;
+  const fx = Math.max(3, (+document.getElementById('fingers').value || 5) | 1);
+  const bit = +document.getElementById('bit').value || 6.35;
+  const dog = document.getElementById('dogbone').value;
+  const lid = document.getElementById('lid').checked;
+  const iw = Math.max(20, W - 2 * t), id = Math.max(20, D - 2 * t), ih = Math.max(20, H - (lid ? 2 * t : t));
+  const fy = Math.max(3, Math.round((D / W) * fx) | 1);
+  const fz = Math.max(3, Math.round((H / W) * fx) | 1);
+  const topE = lid ? 'out' : 'flat';
+
+  const panels = [
+    makePanel('Bottom', iw, id, t, fx, fy, { b:'out', r:'out', t:'out', l:'out' }, tol, dog, bit),
+    makePanel('Front', iw, ih, t, fx, fz, { b:'in', r:'out', t:topE, l:'out' }, tol, dog, bit),
+    makePanel('Back', iw, ih, t, fx, fz, { b:'in', r:'out', t:topE, l:'out' }, tol, dog, bit),
+    makePanel('Left Side', id, ih, t, fy, fz, { b:'in', r:'in', t:topE==='out'?'in':'flat', l:'in' }, tol, dog, bit),
+    makePanel('Right Side', id, ih, t, fy, fz, { b:'in', r:'in', t:topE==='out'?'in':'flat', l:'in' }, tol, dog, bit),
+  ];
+  if (lid) panels.push(makePanel('Top Lid', iw, id, t, fx, fy, { b:'in', r:'out', t:'in', l:'out' }, tol, dog, bit));
+
+  // Simple 2-row packing
+  const gap = 14, m = 12;
+  let cx = m, cy = m, rowH = 0, maxW = 0;
+  const rowLimit = Math.max(W * 2.4, 520);
+  currentPanels = panels.map((p) => {
+    if (cx > m && cx + p.w > rowLimit) { cx = m; cy += rowH + gap; rowH = 0; }
+    const placed = { ...p, x: cx, y: cy };
+    cx += p.w + gap;
+    rowH = Math.max(rowH, p.h);
+    maxW = Math.max(maxW, cx);
+    return placed;
+  });
+  totalW = r2(maxW + m);
+  totalH = r2(cy + rowH + m);
+  document.getElementById('info').textContent = `${panels.length} interlocking panels · Sheet bounds: ${totalW} × ${totalH} mm · ${t} mm ply · ${dog === 'dogbone' ? bit + ' mm Dogbones' : 'Sharp corners'}`;
+
+  const svg = document.getElementById('svg');
+  svg.setAttribute('viewBox', `0 0 ${totalW} ${totalH}`);
+  svg.innerHTML = `<rect x="0" y="0" width="${totalW}" height="${totalH}" fill="#2b2117" stroke="#854d0e" stroke-width="1.5"/>` +
+    currentPanels.map((p) => {
+      const ptsStr = p.pts.map(([px, py]) => `${r2(p.x + px)},${r2(totalH - (p.y + py))}`).join(' ');
+      return `<polygon points="${ptsStr}" fill="rgba(214,168,116,0.34)" stroke="#38bdf8" stroke-width="1.2"/>
+              <text x="${r2(p.x + p.w * 0.5)}" y="${r2(totalH - (p.y + p.h * 0.5))}" fill="#f8fafc" font-size="13" font-weight="700" text-anchor="middle" dominant-baseline="middle">${p.label}</text>`;
+    }).join('');
+}
+
+function downloadSvg() {
+  const paths = currentPanels.map((p) => {
+    const d = p.pts.map(([px, py], i) => `${i === 0 ? 'M' : 'L'}${r2(p.x + px)} ${r2(totalH - (p.y + py))}`).join(' ') + ' Z';
+    return `  <path id="${p.label.replace(/\s+/g,'_')}" d="${d}" fill="none" stroke="#000000" stroke-width="0.2" />`;
+  }).join('\n');
+  const svgStr = `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${totalW}mm" height="${totalH}mm" viewBox="0 0 ${totalW} ${totalH}">\n${paths}\n</svg>\n`;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([svgStr], { type: 'image/svg+xml' }));
+  a.download = 'finger_joint_box_hybridcam.svg';
+  a.click();
+}
+
+function downloadDxf() {
+  const out = ['0','SECTION','2','ENTITIES'];
+  for (const p of currentPanels) {
+    const n = p.pts.length;
+    for (let i = 0; i < n; i++) {
+      const a = p.pts[i], b = p.pts[(i + 1) % n];
+      out.push('0','LINE','8','CUTOUT','10',String(r2(p.x+a[0])),'20',String(r2(p.y+a[1])),'11',String(r2(p.x+b[0])),'21',String(r2(p.y+b[1])));
+    }
+  }
+  out.push('0','ENDSEC','0','EOF');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([out.join('\n')], { type: 'application/dxf' }));
+  a.download = 'finger_joint_box_hybridcam.dxf';
+  a.click();
+}
+render();
+</script>
+</body>
+</html>

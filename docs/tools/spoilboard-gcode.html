@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Free CNC Spoilboard Surfacing G-Code Generator (.nc) — HybridCAM</title>
+  <meta name="description" content="Free browser-based GRBL spoilboard surfacing and slab flattening G-code generator. Supports Raster X, Raster Y, and Spiral-In paths with instant .nc download." />
+  <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
+  <link rel="canonical" href="https://brutaliatklats.github.io/hybridcam/tools/spoilboard-gcode.html" />
+  <style>
+    :root { --bg:#0b0f17; --panel:#141a24; --border:#263142; --text:#f1f5f9; --muted:#94a3b8; --accent2:#38bdf8; }
+    * { box-sizing:border-box; margin:0; padding:0; }
+    body { font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,sans-serif; background:var(--bg); color:var(--text); line-height:1.55; }
+    a { color:var(--accent2); text-decoration:none; }
+    .container { max-width:1060px; margin:0 auto; padding:24px 20px 60px; }
+    header { display:flex; justify-content:space-between; align-items:center; padding-bottom:18px; border-bottom:1px solid var(--border); margin-bottom:24px; flex-wrap:wrap; gap:12px; }
+    .brand { font-weight:800; font-size:1.15rem; color:#fff; }
+    .brand span { color:var(--accent2); }
+    h1 { font-size:clamp(1.6rem,3.5vw,2.2rem); margin-bottom:8px; }
+    .sub { color:var(--muted); margin-bottom:20px; max-width:760px; }
+    .grid { display:grid; grid-template-columns:340px 1fr; gap:18px; }
+    @media (max-width:840px){ .grid{ grid-template-columns:1fr; } }
+    .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:18px; }
+    .fgrid { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:12px; }
+    label { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--muted); font-weight:600; }
+    input, select { background:#0d1117; border:1px solid #30363d; border-radius:7px; padding:8px 10px; color:#fff; font-size:13px; }
+    .btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:10px 14px; border-radius:8px; font-weight:700; font-size:13px; border:none; cursor:pointer; }
+    .btn-primary { background:linear-gradient(135deg,#0284c7,#2563eb); color:#fff; width:100%; }
+    .btn-sec { background:#1e293b; color:#e2e8f0; border:1px solid #334155; width:100%; margin-top:8px; }
+    .kpis { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-bottom:12px; }
+    .kpi { background:#0d1117; border:1px solid var(--border); border-radius:8px; padding:9px 11px; }
+    .kpi .k { font-size:11px; color:var(--muted); }
+    .kpi .v { font-size:16px; font-weight:800; margin-top:2px; }
+    pre { background:#0b0f17; border:1px solid #1e293b; border-radius:8px; padding:10px; font-size:11.5px; color:#93c5fd; max-height:170px; overflow:auto; margin-top:12px; }
+    .cta { margin-top:20px; background:linear-gradient(135deg,rgba(2,132,199,0.2),rgba(245,158,11,0.16)); border:1px solid #38bdf8; border-radius:12px; padding:18px; display:flex; justify-content:space-between; align-items:center; gap:14px; flex-wrap:wrap; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <a href="../" class="brand">Hybrid<span>CAM</span> · Free CNC Tools</a>
+      <div style="display:flex;gap:14px;font-size:13px;font-weight:600;flex-wrap:wrap;">
+        <a href="spoilboard-gcode.html" style="color:#fff;">Spoilboard G-Code</a>
+        <a href="finger-box-svg.html">Box SVG/DXF</a>
+        <a href="inlay-calculator.html">V-Carve Inlay</a>
+        <a href="feeds-speeds.html">Feeds &amp; Speeds</a>
+        <a href="../demo/" style="color:#fbbf24;">▶ Live Web Demo</a>
+      </div>
+    </header>
+
+    <h1>Free CNC Spoilboard Surfacing G-Code Generator</h1>
+    <p class="sub">Generate clean, ready-to-run GRBL / grblHAL / FluidNC surfacing G-code (<code>.nc</code>) to flatten your MDF spoilboard or live-edge wood slabs. Runs 100% locally in your browser.</p>
+
+    <div class="grid">
+      <div class="card">
+        <div class="fgrid">
+          <label>Width X (mm)<input id="w" type="number" min="40" max="2500" value="400" oninput="build()" /></label>
+          <label>Depth Y (mm)<input id="d" type="number" min="40" max="2500" value="300" oninput="build()" /></label>
+          <label>Surfacing Bit Ø (mm)<input id="bit" type="number" min="6" max="80" step="0.1" value="25.4" oninput="build()" /></label>
+          <label>Stepover (%)<input id="so" type="number" min="15" max="85" value="45" oninput="build()" /></label>
+          <label>Total Skim Depth (mm)<input id="depth" type="number" min="0.1" max="5" step="0.1" value="0.5" oninput="build()" /></label>
+          <label>Max Pass Depth (mm)<input id="pass" type="number" min="0.1" max="3" step="0.1" value="0.5" oninput="build()" /></label>
+          <label>Feed Rate (mm/min)<input id="feed" type="number" min="200" max="8000" step="100" value="3000" oninput="build()" /></label>
+          <label>Spindle RPM<input id="rpm" type="number" min="6000" max="24000" step="500" value="18000" oninput="build()" /></label>
+          <label>Path Pattern
+            <select id="pat" onchange="build()">
+              <option value="rasterX" selected>Raster Along X</option>
+              <option value="rasterY">Raster Along Y</option>
+              <option value="spiral">Spiral-In</option>
+            </select>
+          </label>
+          <label>XY Origin Datum
+            <select id="origin" onchange="build()">
+              <option value="fl" selected>Front-Left (0,0)</option>
+              <option value="center">Center (0,0)</option>
+            </select>
+          </label>
+        </div>
+        <button class="btn btn-primary" onclick="downloadNc()">⬇ Download GRBL G-Code (.nc)</button>
+        <button class="btn btn-sec" onclick="copyNc()" id="copyBtn">Copy G-Code to Clipboard</button>
+      </div>
+
+      <div class="card">
+        <div class="kpis">
+          <div class="kpi"><div class="k">Estimated Time</div><div class="v" id="kTime" style="color:#4ade80;">2m 15s</div></div>
+          <div class="kpi"><div class="k">Stepover Width</div><div class="v" id="kStep" style="color:#38bdf8;">11.4 mm</div></div>
+          <div class="kpi"><div class="k">G-Code Lines</div><div class="v" id="kLines">64</div></div>
+        </div>
+        <div style="background:#0b0f17;border:1px solid #1e293b;border-radius:10px;padding:10px;">
+          <svg id="svg" viewBox="-20 -20 440 340" style="width:100%;height:260px;display:block;"></svg>
+        </div>
+        <pre id="codePreview"></pre>
+      </div>
+    </div>
+
+    <div class="cta">
+      <div>
+        <div style="font-weight:800;font-size:15.5px;">Need 20 mm MFT Bench-Dog Grids, 3D Simulation &amp; Direct USB GRBL Streaming?</div>
+        <div style="font-size:13px;color:#cbd5e1;">Try HybridCAM live in your browser or download the offline Windows app (free for hobbyists).</div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <a class="btn" style="background:#f59e0b;color:#0b0f17;" href="../demo/">▶ Launch Live Web Demo</a>
+        <a class="btn" style="background:#0284c7;color:#fff;" href="https://github.com/BrutaliAtklats/hybridcam/releases/latest">⬇ Download Desktop App</a>
+      </div>
+    </div>
+  </div>
+<script>
+let lastGcode = '';
+function build() {
+  const W = Math.max(40, +document.getElementById('w').value || 400);
+  const D = Math.max(40, +document.getElementById('d').value || 300);
+  const bit = Math.max(3, +document.getElementById('bit').value || 25.4);
+  const so = Math.max(15, Math.min(85, +document.getElementById('so').value || 45));
+  const totalD = Math.max(0.1, +document.getElementById('depth').value || 0.5);
+  const passD = Math.max(0.1, Math.min(totalD, +document.getElementById('pass').value || 0.5));
+  const feed = Math.max(100, +document.getElementById('feed').value || 3000);
+  const rpm = Math.max(1000, +document.getElementById('rpm').value || 18000);
+  const pat = document.getElementById('pat').value;
+  const origin = document.getElementById('origin').value;
+  const safeZ = 10;
+  const step = Math.max(2, bit * (so / 100));
+  const passes = Math.ceil(totalD / passD);
+  const ox = origin === 'center' ? -W / 2 : 0;
+  const oy = origin === 'center' ? -D / 2 : 0;
+
+  const lines = [
+    '( Spoilboard Surfacing - Generated by HybridCAM Free Web Tool )',
+    '( Area: ' + W + 'x' + D + ' mm | Bit: ' + bit + ' mm | Skim: ' + totalD + ' mm )',
+    'G90 G94 G17 G21',
+    'S' + rpm + ' M3',
+    'G0 Z' + safeZ.toFixed(3)
+  ];
+  const pts2d = [];
+  let cutDist = 0, lastX = ox, lastY = oy;
+  const move = (x, y, z, rapid, f) => {
+    const gx = x + ox, gy = y + oy;
+    if (rapid) lines.push('G0 X' + gx.toFixed(3) + ' Y' + gy.toFixed(3) + ' Z' + z.toFixed(3));
+    else {
+      cutDist += Math.hypot(gx - lastX, gy - lastY);
+      lines.push('G1 X' + gx.toFixed(3) + ' Y' + gy.toFixed(3) + ' Z' + z.toFixed(3) + ' F' + f);
+    }
+    lastX = gx; lastY = gy;
+  };
+
+  for (let p = 1; p <= passes; p++) {
+    const z = -Math.min(totalD, p * passD);
+    if (pat === 'spiral') {
+      let x0 = 0, x1 = W, y0 = 0, y1 = D;
+      move(x0, y0, safeZ, true, feed);
+      move(x0, y0, z, false, Math.round(feed * 0.25));
+      if (p === 1) pts2d.push([x0, y0]);
+      while (x1 > x0 && y1 > y0) {
+        move(x1, y0, z, false, feed); if (p === 1) pts2d.push([x1, y0]);
+        move(x1, y1, z, false, feed); if (p === 1) pts2d.push([x1, y1]);
+        move(x0, y1, z, false, feed); if (p === 1) pts2d.push([x0, y1]);
+        y0 += step; if (y0 >= y1) break;
+        move(x0, y0, z, false, feed); if (p === 1) pts2d.push([x0, y0]);
+        x0 += step; x1 -= step; y1 -= step;
+      }
+      move(lastX - ox, lastY - oy, safeZ, true, feed);
+    } else if (pat === 'rasterY') {
+      let c = 0;
+      for (let x = 0; x <= W + 0.01; x = Math.min(W, x + step), c++) {
+        const fwd = c % 2 === 0;
+        const sy = fwd ? 0 : D, ey = fwd ? D : 0;
+        if (c === 0) { move(x, sy, safeZ, true, feed); move(x, sy, z, false, Math.round(feed * 0.25)); }
+        else move(x, sy, z, false, feed);
+        move(x, ey, z, false, feed);
+        if (p === 1) pts2d.push([x, sy], [x, ey]);
+        if (x >= W - 1e-4) break;
+      }
+      move(lastX - ox, lastY - oy, safeZ, true, feed);
+    } else {
+      let r = 0;
+      for (let y = 0; y <= D + 0.01; y = Math.min(D, y + step), r++) {
+        const fwd = r % 2 === 0;
+        const sx = fwd ? 0 : W, ex = fwd ? W : 0;
+        if (r === 0) { move(sx, y, safeZ, true, feed); move(sx, y, z, false, Math.round(feed * 0.25)); }
+        else move(sx, y, z, false, feed);
+        move(ex, y, z, false, feed);
+        if (p === 1) pts2d.push([sx, y], [ex, y]);
+        if (y >= D - 1e-4) break;
+      }
+      move(lastX - ox, lastY - oy, safeZ, true, feed);
+    }
+  }
+  lines.push('M5', 'G0 Z' + safeZ.toFixed(3), 'G0 X0 Y0', 'M30');
+  lastGcode = lines.join('\n');
+
+  const secs = Math.round((cutDist / feed) * 60 + 8);
+  const mins = Math.floor(secs / 60), rem = secs % 60;
+  document.getElementById('kTime').textContent = mins + 'm ' + rem + 's';
+  document.getElementById('kStep').textContent = step.toFixed(1) + ' mm';
+  document.getElementById('kLines').textContent = lines.length;
+  document.getElementById('codePreview').textContent = lines.slice(0, 24).join('\n') + (lines.length > 24 ? '\n... (' + lines.length + ' total lines)' : '');
+
+  const svg = document.getElementById('svg');
+  const pad = Math.max(15, W * 0.06);
+  svg.setAttribute('viewBox', `${-pad} ${-pad} ${W + pad * 2} ${D + pad * 2}`);
+  const pathD = pts2d.map(([px, py], i) => (i === 0 ? 'M' : 'L') + px.toFixed(1) + ' ' + (D - py).toFixed(1)).join(' ');
+  svg.innerHTML = `
+    <rect x="0" y="0" width="${W}" height="${D}" fill="#2b2117" stroke="#854d0e" stroke-width="${Math.max(1.2, W * 0.004)}"/>
+    <path d="${pathD}" fill="none" stroke="#38bdf8" stroke-width="${Math.max(1, W * 0.0035)}" stroke-linejoin="round"/>
+    <circle cx="${origin === 'center' ? W / 2 : 0}" cy="${origin === 'center' ? D / 2 : D}" r="${Math.max(4, W * 0.014)}" fill="#f59e0b" stroke="#fff" stroke-width="1.2"/>
+  `;
+}
+function downloadNc() {
+  const blob = new Blob([lastGcode], { type: 'text/plain' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'spoilboard_surfacing_hybridcam.nc';
+  a.click();
+}
+function copyNc() {
+  navigator.clipboard.writeText(lastGcode);
+  const b = document.getElementById('copyBtn');
+  b.textContent = '✓ Copied to Clipboard!';
+  setTimeout(() => b.textContent = 'Copy G-Code to Clipboard', 1800);
+}
+build();
+</script>
+</body>
+</html>

@@ -13,7 +13,7 @@
 [![Built With](https://img.shields.io/badge/Rust%20%2B%20Tauri%20%2B%20Three.js-1e293b?style=for-the-badge)](https://github.com/BrutaliAtklats/hybridcam)
 [![License](https://img.shields.io/badge/Personal%20%26%20Hobbyist-Free-22c55e?style=for-the-badge)](LICENSE)
 
-[**Download for Windows (Free for Hobbyists)**](https://github.com/BrutaliAtklats/hybridcam/releases/latest) · [**Project Website**](https://brutaliatklats.github.io/hybridcam/) · [**User Guide**](docs/USER_GUIDE.md) · [**Discussions**](https://github.com/BrutaliAtklats/hybridcam/discussions) · [**Issues**](https://github.com/BrutaliAtklats/hybridcam/issues)
+[**▶ Try Live in Browser (No Download)**](https://brutaliatklats.github.io/hybridcam/demo/) · [**Download for Windows (Free for Hobbyists)**](https://github.com/BrutaliAtklats/hybridcam/releases/latest) · [**Project Website**](https://brutaliatklats.github.io/hybridcam/) · [**User Guide**](docs/USER_GUIDE.md) · [**Discussions**](https://github.com/BrutaliAtklats/hybridcam/discussions)
 
 </div>
 
@@ -33,7 +33,10 @@ Or install via **Scoop** on Windows:
 scoop install https://raw.githubusercontent.com/BrutaliAtklats/hybridcam/main/scoop/hybridcam.json
 ```
 
-### Free Browser CNC Calculators (No Install Needed)
+### Free Browser CNC Tools & Live Demo (No Install Needed)
+- **[▶ HybridCAM Live Browser Demo](https://brutaliatklats.github.io/hybridcam/demo/)** *(Full Plywood Studio, Inlay Studio, Wizards & 3D CAD in WebGL!)*
+- **[Spoilboard Surfacing G-Code Generator (.nc)](https://brutaliatklats.github.io/hybridcam/tools/spoilboard-gcode.html)**
+- **[Plywood Finger-Joint Box SVG & DXF Generator (With Dogbones)](https://brutaliatklats.github.io/hybridcam/tools/finger-box-svg.html)**
 - **[V-Carve Inlay Depth & Glue-Gap Calculator](https://brutaliatklats.github.io/hybridcam/tools/inlay-calculator.html)**
 - **[CNC Woodworking Feeds, Speeds & Chip-Load Calculator](https://brutaliatklats.github.io/hybridcam/tools/feeds-speeds.html)**
 - **[Plywood Kerf-Bending & Living Hinge Calculator](https://brutaliatklats.github.io/hybridcam/tools/kerf-bend.html)**

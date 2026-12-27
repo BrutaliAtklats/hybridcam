@@ -534,11 +534,20 @@ export default function App() {
     }
   }, [showAxesAndGrid, invertZoom, uiScale, defaultStartupStep, showSetupOnStartup, simResolution, snapStepMm]);
 
-  const [showSetup, setShowSetup] = useState(() => localStorage.getItem("hybridcam.showSetupOnStartup") !== "false");
-  const [step, setStep] = useState<WorkflowStep>(
-    () => (localStorage.getItem("hybridcam.startupStep") as "layout" | "relief") || "relief"
-  );
-  const [designMode, setDesignMode] = useState<DesignMode>("picture");
+  const isWebDemoRuntime = typeof window !== "undefined" && !(window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+  const [showWebDemoBanner, setShowWebDemoBanner] = useState(isWebDemoRuntime);
+  const [showSetup, setShowSetup] = useState(() => !isWebDemoRuntime && localStorage.getItem("hybridcam.showSetupOnStartup") !== "false");
+  const [step, setStep] = useState<WorkflowStep>(() => {
+    if (isWebDemoRuntime && typeof window !== "undefined") {
+      const q = new URLSearchParams(window.location.search).get("tab");
+      if (q === "layout" || q === "woodworking" || q === "relief" || q === "toolpaths" || q === "simulate" || q === "export") {
+        return q;
+      }
+      return "woodworking";
+    }
+    return (localStorage.getItem("hybridcam.startupStep") as "layout" | "relief") || "relief";
+  });
+  const [designMode, setDesignMode] = useState<DesignMode>(isWebDemoRuntime ? "model3d" : "picture");
   const [enablePictureMode, setEnablePictureMode] = useState(true);
   const [enableVectorMode, setEnableVectorMode] = useState(true);
   const [enable3dModelMode, setEnable3dModelMode] = useState(true);
@@ -5436,6 +5445,59 @@ export default function App() {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {showWebDemoBanner && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 12,
+            padding: "5px 14px",
+            background: "linear-gradient(90deg, #0c4a6e 0%, #1e3a8a 50%, #78350f 100%)",
+            borderBottom: "1px solid #38bdf8",
+            color: "#f8fafc",
+            fontSize: 12,
+            flexWrap: "wrap",
+          }}
+        >
+          <span>
+            <strong>Live Browser Demo</strong> — Try Plywood Nesting, V-Carve Inlays &amp; 3D Parametric CAD right here. For Rust 3D Dexel Simulation &amp; direct USB GRBL CNC control:
+          </span>
+          <a
+            href="https://github.com/BrutaliAtklats/hybridcam/releases/latest"
+            target="_blank"
+            rel="noopener noreferrer"
+            style={{
+              padding: "3px 10px",
+              borderRadius: 6,
+              background: "#f59e0b",
+              color: "#0b0f17",
+              fontWeight: 800,
+              textDecoration: "none",
+              fontSize: 11.5,
+            }}
+          >
+            ⬇ Download Free Windows App (64-bit &amp; 32-bit)
+          </a>
+          <button
+            type="button"
+            onClick={() => setShowWebDemoBanner(false)}
+            aria-label="Dismiss demo banner"
+            style={{
+              background: "transparent",
+              border: "none",
+              color: "#cbd5e1",
+              cursor: "pointer",
+              fontSize: 13,
+              fontWeight: 700,
+              marginLeft: 4,
+            }}
+          >
+            ✕
+          </button>
         </div>
       )}
 

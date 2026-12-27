@@ -262,3 +262,43 @@ Settings is organized into 4 sub-tabs:
 - **Wireframe looks too dense**: Use `Clay` or `Material` for visual inspection; `Wire` automatically decimates dense relief grids to `≤ 72×72` for readability.
 - **No COM port shown in Run CNC**: Make sure your CNC controller is powered on via USB and no other sender (UGS, Candle, LightBurn) holds the port open, then click **Scan**.
 - **App asks to save on close**: Check **Don't ask again** in the close popup (or toggle **Ask to Save Project Before Closing App** in **Settings → General**).
+
+
+---
+
+## 9. Woodworking Suite (`Woodworking` Tab)
+
+Click **Woodworking** in the top navigation bar (or **`WOODWORKING ↗`** inside the Design ribbon) to open the dedicated woodworking studios:
+
+### A. Plywood & Flat-Pack Studio
+- **Measured Thickness & Fit Tolerance:** Enter your real caliper-measured plywood thickness (e.g., `17.6 mm` instead of nominal `18 mm`) and joint tolerance (`+0.15 mm` glue fit).
+- **7 Parametric Builders:**
+  1. **Finger-Joint Box:** Interlocking boxes/drawers with optional lid & dividers.
+  2. **Cabinet Carcass:** Stopped dados, rear back-panel rabbet, optional toe-kick notch, and **32 mm system shelf-pin hole arrays**.
+  3. **Slotted Furniture:** Cross-lap stool, laptop stand, and desk organizer.
+  4. **3D Waffle Slicer:** Slices active 3D solids into interlocking X/Y plywood ribs.
+  5. **90° V-Groove Mitre-Fold Box:** Flat grain-wrapped blank leaving a thin veneer hinge skin.
+  6. **Kerf Bending / Living Hinge:** Straight, wave, and honeycomb slits with automatic **Face-Grain Safety Warnings**.
+  7. **Fit Tolerance Comb:** 5-slot scrap-wood test gauge (`t-0.1` to `t+0.3 mm`) with engraved labels.
+- **Auto Dogbones / T-Bones & Multi-Sheet Nesting:** Toggle **Flat Cut-Sheet ↔ 3D Assembled**, choose Dogbone (45°) or T-Bone (hidden) corner reliefs, enable grain-lock nesting, and click **Send Sheet to Toolpaths** for auto-ordered operations (Drilling → Dados → V-Fold/Labels → Inside → Outside with Tabs).
+
+### B. Inlay Studio
+- **Tapered V-Carve Inlays:** Pick existing sketches, text, shapes, or import SVG/DXF. Adjust Female Pocket Depth, Male Plug Start Depth, Plug Flat Depth, and V-Bit Flat-Tip Width while watching the **Live Cross-Section Geometry** cutaway and Bottom Glue-Gap safety check.
+- **Test-Fit Troubleshooter:** Click *Too Tight / Sits High* or *Too Loose / Sinks Deep* after a test cut to auto-adjust depths.
+- **Dual-Job Export:** Click **Send FEMALE Base Pocket** for the main board, then **Send MALE Plug (Auto-Mirrored)** for the horizontally flipped plug stock with clearing pass and tabbed outer cutout frame.
+- **Straight-Bit & Bowtie Keys:** Auto-rounds sharp corners (`R ≥ bitRadius`) and batch-cuts 1–12 matching Butterfly/Bowtie (Dutchman) keys with radial glue clearance.
+
+### C. Woodworking Wizards
+- **Spoilboard & Slab Flattening:** Raster X/Y or Spiral-In surfacing + optional **20 mm MFT Bench-Dog** or **Threaded Insert** grids.
+- **Board & Serving Tray:** Rounded board, Ballnose Juice Groove, Dish Tray pocket, and recessed underside finger handles.
+- **Safe-Retract Keyhole Wall Slots:** Uses the dedicated `Keyhole` strategy (plunges at entry → feeds slot → returns to entry at full depth → retracts safely).
+- **Fluted / Wave / Scallop / Basketweave Panels:** Ramped Ballnose textures.
+- **CNC Joinery Library & Two-Sided Flip Dowels:** Rounded-end Mortise & Loose Tenon, Sliding Dovetail channels with air lead-in/out, and symmetrical flip-alignment dowel pin drilling.
+
+---
+
+## 10. New CAD & Run CNC Shortcuts (v0.2.0)
+- **Vertical Sketch Planes:** Click **XZ (Front)** or **YZ (Right)** in the Browser Tree or 3D Plane Picker to sketch vertically and extrude horizontally along `±Y` or `±X`.
+- **Multi-Profile Extrude:** Hold `Ctrl+Click`, `Shift+Click`, or drag a selection box across intersecting/nested sketch regions, then press **`E`** to Extrude all selected regions at once.
+- **2D Trace Image Canvas:** Load a calibrated PNG/JPG reference image behind the sketch grid from the **Sketch Palette**.
+- **Run CNC Frame Job & Keyboard Jogging:** Click **Frame Job Boundary (Dry Run · Spindle OFF)** to trace the job XY perimeter at safe height before cutting, jog with `Arrows` / `PgUp` / `PgDn`, and press `Space` for instant GRBL Feed Hold (`!`).

@@ -324,10 +324,21 @@ function makeFingerPanelRing(
     }
   }
   const relieved = applyCornerReliefsToRing(clean, dogbone, bitDiam);
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const [px, py] of relieved) {
+    if (px < minX) minX = px;
+    if (px > maxX) maxX = px;
+    if (py < minY) minY = py;
+    if (py > maxY) maxY = py;
+  }
+  if (!Number.isFinite(minX)) {
+    return { ring: relieved, w: round2(innerW + padL + padR), h: round2(innerH + padB + padT) };
+  }
+  const normalized: [number, number][] = relieved.map(([px, py]) => [round2(px - minX), round2(py - minY)]);
   return {
-    ring: relieved,
-    w: round2(innerW + padL + padR),
-    h: round2(innerH + padB + padT),
+    ring: normalized,
+    w: round2(maxX - minX),
+    h: round2(maxY - minY),
   };
 }
 

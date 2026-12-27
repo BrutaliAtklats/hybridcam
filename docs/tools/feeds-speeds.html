@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Free CNC Woodworking Feeds, Speeds &amp; Chip-Load Calculator — HybridCAM</title>
+  <meta name="description" content="Free CNC router feeds, speeds, and chip-load calculator for Hardwood, Plywood, MDF, Softwood, Acrylic, and Aluminum 6061. Avoid bit burning and breakage." />
+  <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
+  <link rel="canonical" href="https://brutaliatklats.github.io/hybridcam/tools/feeds-speeds.html" />
+  <style>
+    :root { --bg:#0b0f17; --panel:#141a24; --border:#263142; --text:#f1f5f9; --muted:#94a3b8; --accent2:#38bdf8; }
+    * { box-sizing:border-box; margin:0; padding:0; }
+    body { font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,sans-serif; background:var(--bg); color:var(--text); line-height:1.55; }
+    a { color:var(--accent2); text-decoration:none; }
+    .container { max-width:960px; margin:0 auto; padding:24px 20px 60px; }
+    header { display:flex; justify-content:space-between; align-items:center; padding-bottom:18px; border-bottom:1px solid var(--border); margin-bottom:26px; flex-wrap:wrap; gap:12px; }
+    .brand { font-weight:800; font-size:1.15rem; color:#fff; }
+    .brand span { color:var(--accent2); }
+    h1 { font-size:clamp(1.6rem,3.5vw,2.2rem); margin-bottom:8px; }
+    .sub { color:var(--muted); margin-bottom:22px; }
+    .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:20px; margin-bottom:16px; }
+    .fgrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px; }
+    label { display:flex; flex-direction:column; gap:5px; font-size:12px; color:var(--muted); font-weight:600; }
+    input, select { background:#0d1117; border:1px solid #30363d; border-radius:7px; padding:9px 10px; color:#fff; font-size:13.5px; }
+    .kpi-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(175px,1fr)); gap:12px; margin-top:14px; }
+    .kpi { background:#0d1117; border:1px solid var(--border); border-radius:10px; padding:12px 14px; }
+    .kpi .k { font-size:11px; color:var(--muted); }
+    .kpi .v { font-size:20px; font-weight:800; margin-top:3px; }
+    .bar { height:12px; border-radius:999px; background:#1e293b; overflow:hidden; margin-top:14px; }
+    .fill { height:100%; transition:width .15s ease; }
+    .cta { margin-top:22px; background:linear-gradient(135deg,rgba(2,132,199,0.2),rgba(34,197,94,0.16)); border:1px solid #38bdf8; border-radius:12px; padding:18px; display:flex; justify-content:space-between; align-items:center; gap:16px; flex-wrap:wrap; }
+    .btn-primary { background:linear-gradient(135deg,#0284c7,#2563eb); color:#fff; padding:11px 18px; border-radius:9px; font-weight:700; font-size:14px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <a href="../" class="brand">Hybrid<span>CAM</span> · Free CNC Tools</a>
+      <div style="display:flex;gap:14px;font-size:13px;font-weight:600;">
+        <a href="inlay-calculator.html">V-Carve Inlay</a>
+        <a href="feeds-speeds.html" style="color:#fff;">Feeds &amp; Speeds</a>
+        <a href="kerf-bend.html">Plywood Kerf Bend</a>
+        <a href="https://github.com/BrutaliAtklats/hybridcam/releases/latest">Download App →</a>
+      </div>
+    </header>
+
+    <h1>CNC Router Feeds, Speeds &amp; Chip-Load Calculator</h1>
+    <p class="sub">Check whether your router bit is cutting clean chips, rubbing/burning wood, or overloaded before you press Start.</p>
+
+    <div class="card">
+      <div class="fgrid">
+        <label>Material
+          <select id="mat" onchange="calc()">
+            <option value="hardwood">Hardwood (Oak, Walnut, Maple)</option>
+            <option value="plywood" selected>Baltic Birch Plywood / MDF</option>
+            <option value="softwood">Softwood (Pine, Cedar)</option>
+            <option value="acrylic">Acrylic / HDPE</option>
+            <option value="aluminum">Aluminum 6061-T6</option>
+          </select>
+        </label>
+        <label>Bit Diameter (mm)
+          <select id="diam" onchange="calc()">
+            <option value="3.175">1/8" (3.18 mm)</option>
+            <option value="6.0">6.0 mm</option>
+            <option value="6.35" selected>1/4" (6.35 mm)</option>
+            <option value="8.0">8.0 mm</option>
+            <option value="25.4">1" (25.4 mm) Surfacing</option>
+          </select>
+        </label>
+        <label>Flutes
+          <select id="flutes" onchange="calc()">
+            <option value="1">1 Flute (O-Flute)</option>
+            <option value="2" selected>2 Flutes (Upcut/Downcut/Compression)</option>
+            <option value="3">3 Flutes</option>
+          </select>
+        </label>
+        <label>Spindle RPM
+          <input id="rpm" type="number" min="6000" max="30000" step="500" value="18000" oninput="calc()" />
+        </label>
+        <label>Feed Rate (mm/min)
+          <input id="feed" type="number" min="100" max="10000" step="100" value="2400" oninput="calc()" />
+        </label>
+        <label>Stepdown (mm)
+          <input id="doc" type="number" min="0.1" max="18" step="0.2" value="3.2" oninput="calc()" />
+        </label>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="kpi"><div class="k">Chip Load (mm / tooth)</div><div class="v" id="kChip">0.067</div></div>
+        <div class="kpi"><div class="k">Chip Load (inches / tooth)</div><div class="v" id="kChipIn">0.0026"</div></div>
+        <div class="kpi"><div class="k">Recommended Feed Range</div><div class="v" id="kRec" style="font-size:15px;color:#7dd3fc;">1440–4320 mm/m</div></div>
+        <div class="kpi"><div class="k">Status</div><div class="v" id="kStatus" style="font-size:16px;">Optimal</div></div>
+      </div>
+
+      <div class="bar"><div id="barFill" class="fill"></div></div>
+      <div id="advice" style="margin-top:10px;font-size:13px;color:#cbd5e1;"></div>
+    </div>
+
+    <div class="cta">
+      <div>
+        <div style="font-weight:800;font-size:16px;">Built Directly Into HybridCAM's Multi-Op Toolpaths</div>
+        <div style="font-size:13px;color:#cbd5e1;">Auto-sets feeds, speeds &amp; live chip-load telemetry for every tool and material — 100% offline &amp; free for hobbyists.</div>
+      </div>
+      <a class="btn-primary" href="https://github.com/BrutaliAtklats/hybridcam/releases/latest">⬇ Download HybridCAM Free</a>
+    </div>
+  </div>
+<script>
+const RANGES = {
+  hardwood: [0.03, 0.13, 'Hardwood'],
+  plywood:  [0.04, 0.16, 'Plywood / MDF'],
+  softwood: [0.05, 0.20, 'Softwood'],
+  acrylic:  [0.04, 0.14, 'Acrylic / HDPE'],
+  aluminum: [0.015, 0.055, 'Aluminum 6061']
+};
+function calc() {
+  const mat = document.getElementById('mat').value;
+  const diam = parseFloat(document.getElementById('diam').value) || 6.35;
+  const flutes = parseInt(document.getElementById('flutes').value, 10) || 2;
+  const rpm = Math.max(1000, parseFloat(document.getElementById('rpm').value) || 18000);
+  const feed = Math.max(50, parseFloat(document.getElementById('feed').value) || 2400);
+  const doc = Math.max(0.1, parseFloat(document.getElementById('doc').value) || 3);
+
+  const chip = feed / (rpm * flutes);
+  const [lo, hi, name] = RANGES[mat];
+  const scale = Math.min(1.4, Math.max(0.55, diam / 6.35));
+  const minCl = lo * scale, maxCl = hi * scale;
+  const recLo = Math.round(minCl * rpm * flutes);
+  const recHi = Math.round(maxCl * rpm * flutes);
+
+  document.getElementById('kChip').textContent = chip.toFixed(4) + ' mm';
+  document.getElementById('kChipIn').textContent = (chip / 25.4).toFixed(4) + '"';
+  document.getElementById('kRec').textContent = recLo + '–' + recHi + ' mm/m';
+
+  const st = document.getElementById('kStatus');
+  const bf = document.getElementById('barFill');
+  const adv = document.getElementById('advice');
+  const pct = Math.min(100, Math.max(6, (chip / (maxCl * 1.4)) * 100));
+  bf.style.width = pct + '%';
+
+  if (chip < minCl) {
+    st.textContent = 'Too Low (Rubbing)';
+    st.style.color = '#fbbf24';
+    bf.style.background = '#f59e0b';
+    adv.textContent = 'Rubbing risk in ' + name + ' (can burn wood or melt acrylic). Increase Feed Rate toward ' + recLo + ' mm/min or lower RPM.';
+  } else if (chip > maxCl || doc > diam * 1.1) {
+    st.textContent = 'Overload Risk';
+    st.style.color = '#f87171';
+    bf.style.background = '#ef4444';
+    adv.textContent = 'Heavy bit load for ' + diam + ' mm cutter in ' + name + '. Reduce Feed Rate below ' + recHi + ' mm/min or keep stepdown ≤ ' + (diam * 0.5).toFixed(1) + ' mm.';
+  } else {
+    st.textContent = 'Optimal Cut ✓';
+    st.style.color = '#4ade80';
+    bf.style.background = '#22c55e';
+    adv.textContent = 'Clean chip evacuation for ' + name + '. Suggested safe stepdown: ' + Math.min(doc, diam * 0.5).toFixed(1) + ' mm per pass.';
+  }
+}
+calc();
+</script>
+</body>
+</html>

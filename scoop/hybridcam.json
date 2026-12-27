@@ -1,0 +1,38 @@
+{
+    "version": "0.2.0",
+    "description": "Offline-first 2.5D/3D CNC CAD/CAM & Woodworking desktop app (Parametric CAD, Plywood Nesting, V-Carve Inlays, 3D Reliefs & Direct GRBL Control).",
+    "homepage": "https://brutaliatklats.github.io/hybridcam/",
+    "license": {
+        "identifier": "Freeware",
+        "url": "https://github.com/BrutaliAtklats/hybridcam/blob/main/LICENSE"
+    },
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/BrutaliAtklats/hybridcam/releases/download/v0.2.0/HybridCAM-v0.2.0-Windows-64bit-Portable.zip",
+            "hash": "c9612674a2ea524a58a9e8964cc5ec1f0d7ebe4c3513a1a65fe0c6956cc66ba7"
+        },
+        "32bit": {
+            "url": "https://github.com/BrutaliAtklats/hybridcam/releases/download/v0.2.0/HybridCAM-v0.2.0-Windows-32bit-Win7-Portable.zip",
+            "hash": "46898e9f002acf52b451890db1be19258ec8635ddd9db711a30fc3cf84ac2bdc"
+        }
+    },
+    "shortcuts": [
+        [
+            "hybridcam-desktop.exe",
+            "HybridCAM"
+        ]
+    ],
+    "checkver": {
+        "github": "https://github.com/BrutaliAtklats/hybridcam"
+    },
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/BrutaliAtklats/hybridcam/releases/download/v$version/HybridCAM-v$version-Windows-64bit-Portable.zip"
+            },
+            "32bit": {
+                "url": "https://github.com/BrutaliAtklats/hybridcam/releases/download/v$version/HybridCAM-v$version-Windows-32bit-Win7-Portable.zip"
+            }
+        }
+    }
+}

@@ -1,0 +1,63 @@
+name: Build & Publish Portable Windows Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-win64:
+    name: Build Windows 64-bit Portable
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Build Frontend
+        working-directory: app
+        run: |
+          npm ci
+          npm run build
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build Tauri Desktop (Win64)
+        working-directory: app/src-tauri
+        run: cargo build --release
+      - name: Package Win64 Portable Zip
+        shell: pwsh
+        run: |
+          $ver = if ($env:GITHUB_REF_NAME -like "v*") { $env:GITHUB_REF_NAME } else { "v0.0.0-dev" }
+          New-Item -ItemType Directory -Force release-stage/win64 | Out-Null
+          Copy-Item "target/release/hybridcam-desktop.exe" "release-stage/win64/"
+          Copy-Item "bin/WebView2Loader.dll", "LICENSE" "release-stage/win64/"
+          Compress-Archive -Path "release-stage/win64/*" -DestinationPath "HybridCAM-$ver-Windows-64bit-Portable.zip" -Force
+          $hash = (Get-FileHash "HybridCAM-$ver-Windows-64bit-Portable.zip" -Algorithm SHA256).Hash.ToLower()
+          "$hash  HybridCAM-$ver-Windows-64bit-Portable.zip" | Out-File -Encoding ascii "SHA256SUMS-win64.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: win64-portable
+          path: |
+            HybridCAM-*-Windows-64bit-Portable.zip
+            SHA256SUMS-win64.txt
+
+  publish-release:
+    needs: [build-win64]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            artifacts/win64-portable/*.zip
+            artifacts/win64-portable/*.txt

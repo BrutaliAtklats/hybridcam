@@ -1,0 +1,84 @@
+{
+  "version": 2,
+  "job": {
+    "name": "Walnut_Maple_VCarve_Inlay",
+    "units": "mm",
+    "widthMm": 260,
+    "depthMm": 160,
+    "thicknessMm": 20,
+    "material": "Hardwood",
+    "zZero": "top",
+    "xyOrigin": "front-left",
+    "clearanceZMm": 10
+  },
+  "vectorShapes": [
+    {
+      "id": "inlay-f-1798368077240-0",
+      "name": "Inlay Text: CRAFT (Female Pocket)",
+      "kind": "text",
+      "visible": true,
+      "xMm": 0,
+      "yMm": 0,
+      "widthMm": 110.5,
+      "heightMm": 34,
+      "rotationDeg": 0,
+      "cornerRadiusMm": 0,
+      "sides": 4,
+      "text": "CRAFT",
+      "depthMm": 5,
+      "role": "vcarve",
+      "sketchPlane": "XY",
+      "sketchZMm": 0
+    }
+  ],
+  "solidModels": [],
+  "constructionPlanes": [],
+  "userParams": [
+    {
+      "id": "p-thick",
+      "name": "ply_thick",
+      "value": 20,
+      "unit": "mm",
+      "comment": "Measured material thickness"
+    }
+  ],
+  "operations": [
+    {
+      "id": "op-sample-1",
+      "name": "1. Female Pocket Clearing (Flat Bit)",
+      "enabled": true,
+      "strategy": "Pocket2D",
+      "toolNumber": 4,
+      "overrides": {},
+      "stockToLeaveMm": 1.445,
+      "maxCutDepthMm": 5,
+      "selectedSketchIds": [
+        "inlay-f-1798368077240-0"
+      ],
+      "rampEnabled": true,
+      "previewPts": []
+    },
+    {
+      "id": "op-sample-2",
+      "name": "2. Female V-Carve Inlay (60° V-Bit)",
+      "enabled": true,
+      "strategy": "VCarve",
+      "toolNumber": 15,
+      "overrides": {},
+      "stockToLeaveMm": 0,
+      "maxCutDepthMm": 5,
+      "startDepthMm": 0,
+      "selectedSketchIds": [
+        "inlay-f-1798368077240-0"
+      ],
+      "previewPts": []
+    }
+  ],
+  "exportSettings": {
+    "dialect": "GRBL",
+    "gcodeExt": ".nc",
+    "exportSafeZ": 10,
+    "exportEmitM6": false,
+    "exportProgramName": "Walnut_Maple_VCarve_Inlay"
+  }
+}

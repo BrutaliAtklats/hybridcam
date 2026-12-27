@@ -28,6 +28,18 @@ Download the latest portable zip from **[GitHub Releases](https://github.com/Bru
 | **Windows 64-bit Portable** | Windows 10 / 11 modern PCs | [**Download Win64 Portable (.zip)**](https://github.com/BrutaliAtklats/hybridcam/releases/latest/download/HybridCAM-v0.2.0-Windows-64bit-Portable.zip) |
 | **Windows 32-bit Portable** | Older shop PCs & **Windows 7+ (x86)** | [**Download Win32 / Win7+ Portable (.zip)**](https://github.com/BrutaliAtklats/hybridcam/releases/latest/download/HybridCAM-v0.2.0-Windows-32bit-Win7-Portable.zip) |
 
+Or install via **Scoop** on Windows:
+```powershell
+scoop install https://raw.githubusercontent.com/BrutaliAtklats/hybridcam/main/scoop/hybridcam.json
+```
+
+### Free Browser CNC Calculators (No Install Needed)
+- **[V-Carve Inlay Depth & Glue-Gap Calculator](https://brutaliatklats.github.io/hybridcam/tools/inlay-calculator.html)**
+- **[CNC Woodworking Feeds, Speeds & Chip-Load Calculator](https://brutaliatklats.github.io/hybridcam/tools/feeds-speeds.html)**
+- **[Plywood Kerf-Bending & Living Hinge Calculator](https://brutaliatklats.github.io/hybridcam/tools/kerf-bend.html)**
+
+Want to try a real project right away? Open any of the 3 ready-to-cut `.hcam` sample files in [`examples/`](examples/README.md)!
+
 ---
 
 ## Screenshots

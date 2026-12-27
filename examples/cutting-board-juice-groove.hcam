@@ -1,0 +1,153 @@
+{
+  "version": 2,
+  "job": {
+    "name": "Hardwood_Cutting_Board",
+    "units": "mm",
+    "widthMm": 400,
+    "depthMm": 280,
+    "thicknessMm": 28,
+    "material": "Hardwood",
+    "zZero": "top",
+    "xyOrigin": "front-left",
+    "clearanceZMm": 10
+  },
+  "vectorShapes": [
+    {
+      "id": "wiz-board-1798368077242-1",
+      "name": "Board Outer Profile",
+      "kind": "rect",
+      "visible": true,
+      "xMm": 0,
+      "yMm": 0,
+      "widthMm": 380,
+      "heightMm": 260,
+      "rotationDeg": 0,
+      "cornerRadiusMm": 18,
+      "sides": 4,
+      "depthMm": 28,
+      "role": "cutout",
+      "sketchPlane": "XY",
+      "sketchZMm": 0
+    },
+    {
+      "id": "wiz-juice-1798368077242-2",
+      "name": "Juice Groove",
+      "kind": "rect",
+      "visible": true,
+      "xMm": 0,
+      "yMm": 0,
+      "widthMm": 340,
+      "heightMm": 220,
+      "rotationDeg": 0,
+      "cornerRadiusMm": 10,
+      "sides": 4,
+      "depthMm": 4.5,
+      "role": "carve",
+      "sketchPlane": "XY",
+      "sketchZMm": 0
+    },
+    {
+      "id": "wiz-hdl-l-1798368077242-3",
+      "name": "Left Finger Handle",
+      "kind": "rect",
+      "visible": true,
+      "xMm": -174,
+      "yMm": 0,
+      "widthMm": 16,
+      "heightMm": 109.2,
+      "rotationDeg": 0,
+      "cornerRadiusMm": 7.68,
+      "sides": 4,
+      "depthMm": 9,
+      "role": "carve",
+      "sketchPlane": "XY",
+      "sketchZMm": 0
+    },
+    {
+      "id": "wiz-hdl-r-1798368077242-4",
+      "name": "Right Finger Handle",
+      "kind": "rect",
+      "visible": true,
+      "xMm": 174,
+      "yMm": 0,
+      "widthMm": 16,
+      "heightMm": 109.2,
+      "rotationDeg": 0,
+      "cornerRadiusMm": 7.68,
+      "sides": 4,
+      "depthMm": 9,
+      "role": "carve",
+      "sketchPlane": "XY",
+      "sketchZMm": 0
+    }
+  ],
+  "solidModels": [],
+  "constructionPlanes": [],
+  "userParams": [
+    {
+      "id": "p-thick",
+      "name": "ply_thick",
+      "value": 28,
+      "unit": "mm",
+      "comment": "Measured material thickness"
+    }
+  ],
+  "operations": [
+    {
+      "id": "op-sample-1",
+      "name": "1. Juice Groove (Ballnose · 4.5 mm deep)",
+      "enabled": true,
+      "strategy": "Contour2D",
+      "toolNumber": 9,
+      "overrides": {},
+      "stockToLeaveMm": 0,
+      "maxCutDepthMm": 4.5,
+      "selectedSketchIds": [
+        "wiz-juice-1798368077242-2"
+      ],
+      "rampEnabled": true,
+      "previewPts": []
+    },
+    {
+      "id": "op-sample-2",
+      "name": "3. Recessed Finger Handles (Back Side · 9 mm)",
+      "enabled": true,
+      "strategy": "Pocket2D",
+      "toolNumber": 9,
+      "overrides": {},
+      "stockToLeaveMm": 0,
+      "maxCutDepthMm": 9,
+      "selectedSketchIds": [
+        "wiz-hdl-l-1798368077242-3",
+        "wiz-hdl-r-1798368077242-4"
+      ],
+      "rampEnabled": true,
+      "previewPts": []
+    },
+    {
+      "id": "op-sample-3",
+      "name": "4. Outer Board Cutout (with Tabs)",
+      "enabled": true,
+      "strategy": "Contour2D",
+      "toolNumber": 1,
+      "overrides": {},
+      "stockToLeaveMm": 0,
+      "maxCutDepthMm": 28.3,
+      "selectedSketchIds": [
+        "wiz-board-1798368077242-1"
+      ],
+      "tabsEnabled": true,
+      "tabCount": 4,
+      "tabHeightMm": 3,
+      "rampEnabled": true,
+      "previewPts": []
+    }
+  ],
+  "exportSettings": {
+    "dialect": "GRBL",
+    "gcodeExt": ".nc",
+    "exportSafeZ": 10,
+    "exportEmitM6": false,
+    "exportProgramName": "Hardwood_Cutting_Board"
+  }
+}

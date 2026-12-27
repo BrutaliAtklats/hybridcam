@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Free Plywood Kerf-Bending &amp; Living Hinge Calculator — HybridCAM</title>
+  <meta name="description" content="Free CNC plywood kerf-bending &amp; living hinge calculator. Calculate bend arc length, slit spacing, kerf count, and face-grain direction before cutting." />
+  <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
+  <link rel="canonical" href="https://brutaliatklats.github.io/hybridcam/tools/kerf-bend.html" />
+  <style>
+    :root { --bg:#0b0f17; --panel:#141a24; --border:#263142; --text:#f1f5f9; --muted:#94a3b8; --accent2:#38bdf8; }
+    * { box-sizing:border-box; margin:0; padding:0; }
+    body { font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,sans-serif; background:var(--bg); color:var(--text); line-height:1.55; }
+    a { color:var(--accent2); text-decoration:none; }
+    .container { max-width:960px; margin:0 auto; padding:24px 20px 60px; }
+    header { display:flex; justify-content:space-between; align-items:center; padding-bottom:18px; border-bottom:1px solid var(--border); margin-bottom:26px; flex-wrap:wrap; gap:12px; }
+    .brand { font-weight:800; font-size:1.15rem; color:#fff; }
+    .brand span { color:var(--accent2); }
+    h1 { font-size:clamp(1.6rem,3.5vw,2.2rem); margin-bottom:8px; }
+    .sub { color:var(--muted); margin-bottom:22px; }
+    .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:20px; margin-bottom:16px; }
+    .fgrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(165px,1fr)); gap:12px; }
+    label { display:flex; flex-direction:column; gap:5px; font-size:12px; color:var(--muted); font-weight:600; }
+    input, select { background:#0d1117; border:1px solid #30363d; border-radius:7px; padding:9px 10px; color:#fff; font-size:13.5px; }
+    .kpi-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(175px,1fr)); gap:12px; margin-top:14px; }
+    .kpi { background:#0d1117; border:1px solid var(--border); border-radius:10px; padding:12px 14px; }
+    .kpi .k { font-size:11px; color:var(--muted); }
+    .kpi .v { font-size:20px; font-weight:800; margin-top:3px; }
+    .rule { margin-top:14px; padding:11px 14px; border-radius:8px; background:rgba(245,158,11,0.12); border:1px solid #f59e0b; color:#fde68a; font-size:13px; }
+    .cta { margin-top:22px; background:linear-gradient(135deg,rgba(245,158,11,0.18),rgba(2,132,199,0.2)); border:1px solid #fbbf24; border-radius:12px; padding:18px; display:flex; justify-content:space-between; align-items:center; gap:16px; flex-wrap:wrap; }
+    .btn-primary { background:linear-gradient(135deg,#0284c7,#2563eb); color:#fff; padding:11px 18px; border-radius:9px; font-weight:700; font-size:14px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <a href="../" class="brand">Hybrid<span>CAM</span> · Free CNC Tools</a>
+      <div style="display:flex;gap:14px;font-size:13px;font-weight:600;">
+        <a href="inlay-calculator.html">V-Carve Inlay</a>
+        <a href="feeds-speeds.html">Feeds &amp; Speeds</a>
+        <a href="kerf-bend.html" style="color:#fff;">Plywood Kerf Bend</a>
+        <a href="https://github.com/BrutaliAtklats/hybridcam/releases/latest">Download App →</a>
+      </div>
+    </header>
+
+    <h1>Plywood Kerf-Bending &amp; Living Hinge Calculator</h1>
+    <p class="sub">Calculate the exact flex-zone length, kerf count, and slit spacing to bend Baltic Birch plywood smoothly around curved furniture corners.</p>
+
+    <div class="card">
+      <div class="fgrid">
+        <label>Plywood Thickness (mm)
+          <input id="thick" type="number" min="3" max="25" step="0.2" value="12.0" oninput="calc()" />
+        </label>
+        <label>Remaining Skin (mm)
+          <input id="skin" type="number" min="0.8" max="4" step="0.2" value="1.5" oninput="calc()" />
+        </label>
+        <label>Bit / Kerf Width (mm)
+          <input id="kerf" type="number" min="1.5" max="8" step="0.1" value="3.18" oninput="calc()" />
+        </label>
+        <label>Target Inside Radius (mm)
+          <input id="rad" type="number" min="20" max="500" step="5" value="80" oninput="calc()" />
+        </label>
+        <label>Bend Angle (degrees)
+          <input id="ang" type="number" min="15" max="180" step="5" value="90" oninput="calc()" />
+        </label>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="kpi"><div class="k">Flex Zone Arc Length</div><div class="v" id="kArc" style="color:#38bdf8;">125.7 mm</div></div>
+        <div class="kpi"><div class="k">Number of Kerf Cuts</div><div class="v" id="kCuts" style="color:#4ade80;">6 cuts</div></div>
+        <div class="kpi"><div class="k">Center-to-Center Pitch</div><div class="v" id="kPitch" style="color:#fbbf24;">20.9 mm</div></div>
+        <div class="kpi"><div class="k">Cut Depth</div><div class="v" id="kDepth">10.5 mm</div></div>
+      </div>
+
+      <div class="rule">
+        <strong>Golden Rule for Plywood Bending:</strong> Always align the plywood's outer <strong>face grain parallel to the kerf slits</strong> (perpendicular to the bend direction) so the thin outer veneer flexes without snapping!
+      </div>
+    </div>
+
+    <div class="cta">
+      <div>
+        <div style="font-weight:800;font-size:16px;">Generate Ready-to-Cut Living Hinges, Finger-Joint Boxes &amp; Dogbones</div>
+        <div style="font-size:13px;color:#cbd5e1;">HybridCAM's <strong>Plywood &amp; Flat-Pack Studio</strong> outputs nested G-code with automatic grain safety warnings — 100% offline.</div>
+      </div>
+      <a class="btn-primary" href="https://github.com/BrutaliAtklats/hybridcam/releases/latest">⬇ Download HybridCAM Free</a>
+    </div>
+  </div>
+<script>
+function calc() {
+  const t = Math.max(3, parseFloat(document.getElementById('thick').value) || 12);
+  const skin = Math.max(0.5, Math.min(t - 1, parseFloat(document.getElementById('skin').value) || 1.5));
+  const kerf = Math.max(1, parseFloat(document.getElementById('kerf').value) || 3.18);
+  const rad = Math.max(15, parseFloat(document.getElementById('rad').value) || 80);
+  const ang = Math.max(10, Math.min(180, parseFloat(document.getElementById('ang').value) || 90));
+
+  const depth = t - skin;
+  const radRad = (ang * Math.PI) / 180;
+  const arcLen = rad * radRad;
+  // Each kerf closes angle ~= kerf / depth radians
+  const anglePerCut = kerf / Math.max(1, depth);
+  const cuts = Math.max(2, Math.ceil(radRad / anglePerCut));
+  const pitch = arcLen / cuts;
+
+  document.getElementById('kArc').textContent = arcLen.toFixed(1) + ' mm';
+  document.getElementById('kCuts').textContent = cuts + ' cuts';
+  document.getElementById('kPitch').textContent = pitch.toFixed(1) + ' mm';
+  document.getElementById('kDepth').textContent = depth.toFixed(1) + ' mm';
+}
+calc();
+</script>
+</body>
+</html>

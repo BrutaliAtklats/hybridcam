@@ -1,9 +1,19 @@
-# Security & Machine Safety Policy
+# Security & CNC Safety Policy
 
-## Reporting Issues
-HybridCAM generates CNC G-code and communicates directly with USB serial controllers (GRBL / grblHAL / FluidNC). We take both software security and physical machine safety seriously.
+## Supported Versions
 
-- **Security vulnerabilities or unsafe G-code generation** (e.g., unexpected plunges, missing safe retracts, spindle commands during dry-run): please open a GitHub Security Advisory at https://github.com/BrutaliAtklats/hybridcam/security/advisories/new or file a high-priority issue.
+| Version | Supported |
+| ------- | --------- |
+| `0.2.x` | Yes       |
+| `< 0.2` | No        |
 
-## Shop Safety Reminder
-Always preview your toolpaths in **Simulate**, run **Frame Job Boundary (Dry Run · Spindle OFF)** before cutting, verify your Z-zero and clamp clearance, and keep an E-stop within reach when operating CNC machinery.
+## Reporting a Vulnerability or Critical CNC Safety Bug
+
+If you discover a security vulnerability (for example in file parsing, SVG/DXF/STL/3MF import, or desktop IPC) **or a G-code safety bug** (such as an unsafe plunge, missing retract, or spindle/rapid collision), please report it responsibly:
+
+- **Email:** `eamolins@gmail.com`
+- **GitHub Issues (non-sensitive bugs):** Open a [Bug Report](https://github.com/BrutaliAtklats/hybridcam/issues/new?template=bug_report.yml) with steps to reproduce and your machine/controller details.
+
+Please do not publicly disclose exploitable security vulnerabilities until a fix has been released.
+
+> **Workshop Safety Reminder:** Always inspect and dry-run generated G-code (air-cut above stock) before cutting on physical CNC machinery.

@@ -14,10 +14,10 @@ jobs:
     name: Build Windows 64-bit Portable
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: app/package-lock.json
       - name: Build Frontend
@@ -39,7 +39,7 @@ jobs:
           Compress-Archive -Path "release-stage/win64/*" -DestinationPath "HybridCAM-$ver-Windows-64bit-Portable.zip" -Force
           $hash = (Get-FileHash "HybridCAM-$ver-Windows-64bit-Portable.zip" -Algorithm SHA256).Hash.ToLower()
           "$hash  HybridCAM-$ver-Windows-64bit-Portable.zip" | Out-File -Encoding ascii "SHA256-win64.txt"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-win64
           path: |
@@ -50,10 +50,10 @@ jobs:
     name: Build macOS Apple Silicon (.dmg)
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: app/package-lock.json
       - name: Build Frontend
@@ -69,10 +69,11 @@ jobs:
         run: |
           VER="${GITHUB_REF_NAME}"
           if [[ "$VER" != v* ]]; then VER="v0.2.0-ci"; fi
+          VER_NUM="${VER#v}"
           mkdir -p release-stage/dmg/HybridCAM.app/Contents/MacOS
           cp app/src-tauri/target/release/hybridcam-desktop release-stage/dmg/HybridCAM.app/Contents/MacOS/HybridCAM
           chmod +x release-stage/dmg/HybridCAM.app/Contents/MacOS/HybridCAM
-          cat > release-stage/dmg/HybridCAM.app/Contents/Info.plist << 'EOF'
+          cat > release-stage/dmg/HybridCAM.app/Contents/Info.plist << EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
@@ -81,7 +82,7 @@ jobs:
             <key>CFBundleIdentifier</key><string>com.hybridcam.studio</string>
             <key>CFBundleName</key><string>HybridCAM</string>
             <key>CFBundlePackageType</key><string>APPL</string>
-            <key>CFBundleShortVersionString</key><string>0.2.0</string>
+            <key>CFBundleShortVersionString</key><string>${VER_NUM}</string>
             <key>NSHighResolutionCapable</key><true/>
           </dict>
           </plist>
@@ -90,7 +91,7 @@ jobs:
           ln -s /Applications release-stage/dmg/Applications
           hdiutil create -volname "HybridCAM" -srcfolder release-stage/dmg -ov -format UDZO "HybridCAM-${VER}-macOS-AppleSilicon.dmg"
           shasum -a 256 "HybridCAM-${VER}-macOS-AppleSilicon.dmg" > SHA256-macos.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-macos
           path: |
@@ -101,14 +102,14 @@ jobs:
     name: Build Linux x86_64 (.tar.gz)
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Tauri Linux System Libraries
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: app/package-lock.json
       - name: Build Frontend
@@ -139,7 +140,7 @@ jobs:
           EOF
           tar -czf "HybridCAM-${VER}-Linux-x86_64.tar.gz" -C release-stage HybridCAM-Linux
           sha256sum "HybridCAM-${VER}-Linux-x86_64.tar.gz" > SHA256-linux.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-linux
           path: |
@@ -151,7 +152,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: artifacts
       - name: Combine SHA256 Checksums

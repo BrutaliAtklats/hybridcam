@@ -9,11 +9,11 @@
     "architecture": {
         "64bit": {
             "url": "https://github.com/BrutaliAtklats/hybridcam/releases/download/v0.2.0/HybridCAM-v0.2.0-Windows-64bit-Portable.zip",
-            "hash": "c9612674a2ea524a58a9e8964cc5ec1f0d7ebe4c3513a1a65fe0c6956cc66ba7"
+            "hash": "419abc6c582d9fa0d8746e5f1007c84d937be5862a4c0fdd6a61d0cfe46a7230"
         },
         "32bit": {
             "url": "https://github.com/BrutaliAtklats/hybridcam/releases/download/v0.2.0/HybridCAM-v0.2.0-Windows-32bit-Win7-Portable.zip",
-            "hash": "46898e9f002acf52b451890db1be19258ec8635ddd9db711a30fc3cf84ac2bdc"
+            "hash": "a1c0b058ebe5ca10feebf939c941309b808ca32c4a9009ebb38a840579ff10c6"
         }
     },
     "shortcuts": [

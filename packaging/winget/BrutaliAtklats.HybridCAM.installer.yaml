@@ -8,9 +8,9 @@ NestedInstallerFiles:
 Installers:
   - Architecture: x64
     InstallerUrl: https://github.com/BrutaliAtklats/hybridcam/releases/download/v0.2.0/HybridCAM-v0.2.0-Windows-64bit-Portable.zip
-    InstallerSha256: C9612674A2EA524A58A9E8964CC5EC1F0D7EBE4C3513A1A65FE0C6956CC66BA7
+    InstallerSha256: 419ABC6C582D9FA0D8746E5F1007C84D937BE5862A4C0FDD6A61D0CFE46A7230
   - Architecture: x86
     InstallerUrl: https://github.com/BrutaliAtklats/hybridcam/releases/download/v0.2.0/HybridCAM-v0.2.0-Windows-32bit-Win7-Portable.zip
-    InstallerSha256: 46898E9F002ACF52B451890DB1BE19258EC8635DDD9DB711A30FC3CF84AC2BDC
+    InstallerSha256: A1C0B058EBE5CA10FEEBF939C941309B808CA32C4A9009EBB38A840579FF10C6
 ManifestType: installer
 ManifestVersion: 1.6.0

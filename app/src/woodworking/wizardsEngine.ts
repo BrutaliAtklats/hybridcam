@@ -316,13 +316,14 @@ export function buildWizardResult(cfg: WizardConfig, jobW: number, jobD: number,
     }
 
     if (cfg.includeFingerHandles) {
-      const handleLen = Math.min(110, D * 0.42);
-      const handleW = 16;
+      const handleLen = Math.min(110, D * 0.44);
+      const handleW = 14;
+      const edgeClearance = 6;
       const h1 = `wiz-hdl-l-${stamp}-${seq++}`;
       const h2 = `wiz-hdl-r-${stamp}-${seq++}`;
       for (const [id, name, hx] of [
-        [h1, "Left Finger Handle", -W * 0.5 + handleW * 0.5 + 8],
-        [h2, "Right Finger Handle", W * 0.5 - handleW * 0.5 - 8],
+        [h1, "Left Finger Handle", -W * 0.5 + handleW * 0.5 + edgeClearance],
+        [h2, "Right Finger Handle", W * 0.5 - handleW * 0.5 - edgeClearance],
       ] as const) {
         shapes.push({
           id,
@@ -371,8 +372,8 @@ export function buildWizardResult(cfg: WizardConfig, jobW: number, jobD: number,
         "Use a 1/4\" or 1/2\" ballnose / core-box bit for an authentic rounded juice groove.",
       ],
       shapes,
-      boundsW: W + 24,
-      boundsD: D + 24,
+      boundsW: W,
+      boundsD: D,
       payload: {
         title: `Cutting Board (${W}×${D} mm)`,
         jobPatch: { widthMm: W + 20, depthMm: D + 20, thicknessMm: cfg.boardThickMm, material: "Hardwood" },
@@ -401,8 +402,8 @@ export function buildWizardResult(cfg: WizardConfig, jobW: number, jobD: number,
         name: `Keyhole Slot ${idx + 1}`,
         kind: "polyline",
         visible: true,
-        xMm: startX,
-        yMm: startY,
+        xMm: 0,
+        yMm: 0,
         widthMm: Math.max(10, Math.abs(endX - startX)),
         heightMm: Math.max(10, Math.abs(endY - startY)),
         rotationDeg: 0,
@@ -470,7 +471,8 @@ export function buildWizardResult(cfg: WizardConfig, jobW: number, jobD: number,
         for (let s = 0; s <= steps; s++) {
           const t = s / steps;
           const y = y0 + (y1 - y0) * t;
-          pts.push([round2(x + Math.sin(t * Math.PI * 4 + phase) * amp), round2(y)]);
+          const wx = Math.max(-W * 0.5 + 4, Math.min(W * 0.5 - 4, x + Math.sin(t * Math.PI * 4 + phase) * amp));
+          pts.push([round2(wx), round2(y)]);
         }
       } else if (cfg.panelPattern === "scallop") {
         // Staggered short hand-carved gouge strokes
@@ -483,8 +485,8 @@ export function buildWizardResult(cfg: WizardConfig, jobW: number, jobD: number,
             name: `Scallop ${seq}`,
             kind: "polyline",
             visible: true,
-            xMm: x,
-            yMm: round2(y),
+            xMm: 0,
+            yMm: 0,
             widthMm: 4,
             heightMm: round2(segLen),
             rotationDeg: 0,
@@ -512,7 +514,7 @@ export function buildWizardResult(cfg: WizardConfig, jobW: number, jobD: number,
             kind: "polyline",
             visible: true,
             xMm: 0,
-            yMm: round2(cy),
+            yMm: 0,
             widthMm: round2(x1 - x0),
             heightMm: 4,
             rotationDeg: 0,
@@ -536,7 +538,7 @@ export function buildWizardResult(cfg: WizardConfig, jobW: number, jobD: number,
           name: `Flute ${i + 1}`,
           kind: "polyline",
           visible: true,
-          xMm: x,
+          xMm: 0,
           yMm: 0,
           widthMm: 4,
           heightMm: round2(y1 - y0),
@@ -686,7 +688,7 @@ export function buildWizardResult(cfg: WizardConfig, jobW: number, jobD: number,
         name: `Sliding Dovetail ${i + 1}`,
         kind: "polyline",
         visible: true,
-        xMm: cx,
+        xMm: 0,
         yMm: 0,
         widthMm: cfg.jointWidthMm,
         heightMm: round2(halfSpan * 2),

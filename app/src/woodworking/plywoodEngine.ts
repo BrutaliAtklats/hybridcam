@@ -438,22 +438,30 @@ function buildFingerBox(cfg: PlywoodConfig): PlywoodBuildOutput {
 /** Generate Cabinet Carcass / Bookshelf with Stopped Dados + 32mm Shelf Pin Arrays */
 function buildCabinetCarcass(cfg: PlywoodConfig): PlywoodBuildOutput {
   const t = Math.max(6, cfg.thicknessMm);
-  const W = Math.max(180, cfg.boxWidthMm);
-  const D = Math.max(120, cfg.boxDepthMm);
-  const H = Math.max(200, cfg.boxHeightMm);
+  const W = Math.max(140, cfg.boxWidthMm);
+  const D = Math.max(100, cfg.boxDepthMm);
+  const H = Math.max(120, cfg.boxHeightMm);
   const dadoD = Math.min(t * 0.55, Math.max(2, cfg.dadoDepthMm));
   const backT = Math.min(6, t * 0.5);
   const shelfW = round2(W - 2 * t + 2 * dadoD - cfg.toleranceMm);
   const shelfD = round2(D - (cfg.includeBackPanel ? backT + 2 : 0));
   const toeH = Math.min(H * 0.25, Math.max(0, cfg.toeKickHeightMm));
 
-  const makeSidePanel = (id: string, label: string): PlywoodPart => {
+  const makeSidePanel = (id: string, label: string, mirrorX: boolean): PlywoodPart => {
+    const mx = (x: number) => round2(mirrorX ? D - x : x);
     const features: PlywoodPartFeature[] = [];
-    // Top & Bottom stopped dado pockets
+    // Top & Bottom stopped dado pockets (stop cleanly before front edge & back rabbet)
     const dadoW = round2(t + cfg.toleranceMm);
-    const dadoYPositions = [toeH + dadoW * 0.5, H - dadoW * 0.5];
-    for (let s = 1; s <= cfg.shelfCount; s++) {
-      const sy = toeH + ((H - toeH) * s) / (cfg.shelfCount + 1);
+    const dadoStartX = 6;
+    const dadoEndX = cfg.includeBackPanel ? D - backT : D - 6;
+    const dadoSpanW = round2(Math.max(12, dadoEndX - dadoStartX));
+    const dadoCenterX = mx((dadoStartX + dadoEndX) * 0.5);
+
+    const dadoYPositions = [round2(toeH + dadoW * 0.5), round2(H - dadoW * 0.5)];
+    const clearBodyH = H - toeH - dadoW * 2;
+    const maxFittingShelves = clearBodyH > dadoW + 24 ? Math.min(cfg.shelfCount, Math.floor(clearBodyH / (dadoW + 24))) : 0;
+    for (let s = 1; s <= maxFittingShelves; s++) {
+      const sy = toeH + dadoW + (clearBodyH * s) / (maxFittingShelves + 1);
       dadoYPositions.push(round2(sy));
     }
     dadoYPositions.forEach((yc, idx) => {
@@ -462,35 +470,38 @@ function buildCabinetCarcass(cfg: PlywoodConfig): PlywoodBuildOutput {
         role: "carve",
         depthMm: dadoD,
         kind: "rect",
-        cx: round2(D * 0.5),
+        cx: dadoCenterX,
         cy: round2(yc),
-        wMm: round2(D - 8),
+        wMm: dadoSpanW,
         hMm: dadoW,
       });
     });
 
-    // Rear back-panel rabbet
+    // Rear back-panel rabbet (flush from toeH to H, flush to back edge with zero overhang!)
     if (cfg.includeBackPanel) {
       features.push({
         name: `${label} Back Rabbet`,
         role: "carve",
         depthMm: dadoD,
         kind: "rect",
-        cx: round2(D - backT * 0.5),
-        cy: round2(H * 0.5),
-        wMm: round2(backT + 1),
+        cx: mx(D - backT * 0.5),
+        cy: round2((toeH + H) * 0.5),
+        wMm: round2(backT),
         hMm: round2(H - toeH),
       });
     }
 
-    // 32mm European System Shelf-Pin Holes (5mm diameter)
+    // 32mm European System Shelf-Pin Holes (5mm diameter) — skip pins that overlap fixed dados
     if (cfg.includeShelfPins32mm) {
-      const edgeInset = Math.min(37, D * 0.2);
-      const pinXs = [edgeInset, D - edgeInset];
-      const startY = Math.max(toeH + 64, 96);
-      const endY = H - 64;
+      const edgeInset = Math.min(37, D * 0.22);
+      const backInset = (cfg.includeBackPanel ? backT : 0) + edgeInset;
+      const pinXs = [mx(edgeInset), mx(D - backInset)];
+      const startY = Math.max(toeH + dadoW + 24, 64);
+      const endY = H - dadoW - 24;
       let pinIdx = 1;
       for (let py = startY; py <= endY; py += 32) {
+        const hitsDado = dadoYPositions.some((yc) => Math.abs(py - yc) < dadoW * 0.5 + 8);
+        if (hitsDado) continue;
         for (const px of pinXs) {
           features.push({
             name: `Pin ${pinIdx++}`,
@@ -505,39 +516,48 @@ function buildCabinetCarcass(cfg: PlywoodConfig): PlywoodBuildOutput {
       }
     }
 
-    // Optional toe-kick cutout on front-bottom corner
+    // Optional toe-kick cutout on front-bottom corner (mirrored cleanly on Right Side!)
     let ring = makeRectRing(D, H);
     if (toeH > 10) {
       const toeD = Math.min(60, D * 0.25);
-      ring = applyCornerReliefsToRing(
-        [
-          [toeD, 0],
-          [round2(D), 0],
-          [round2(D), round2(H)],
-          [0, round2(H)],
-          [0, round2(toeH)],
-          [round2(toeD), round2(toeH)],
-        ],
-        cfg.dogboneStyle,
-        cfg.bitDiamMm
-      );
+      const rawPts: [number, number][] = mirrorX
+        ? [
+            [0, 0],
+            [round2(D - toeD), 0],
+            [round2(D - toeD), round2(toeH)],
+            [round2(D), round2(toeH)],
+            [round2(D), round2(H)],
+            [0, round2(H)],
+          ]
+        : [
+            [round2(toeD), 0],
+            [round2(D), 0],
+            [round2(D), round2(H)],
+            [0, round2(H)],
+            [0, round2(toeH)],
+            [round2(toeD), round2(toeH)],
+          ];
+      ring = applyCornerReliefsToRing(rawPts, cfg.dogboneStyle, cfg.bitDiamMm);
     }
 
     return { id, label, widthMm: D, heightMm: H, outerRing: ring, features };
   };
 
   const parts: PlywoodPart[] = [
-    makeSidePanel("cab-left", "Left Side"),
-    makeSidePanel("cab-right", "Right Side"),
+    makeSidePanel("cab-left", "Left Side", false),
+    makeSidePanel("cab-right", "Right Side", true),
     { id: "cab-top", label: "Top Panel", widthMm: shelfW, heightMm: shelfD, outerRing: makeRectRing(shelfW, shelfD), features: [] },
     { id: "cab-bottom", label: "Bottom Panel", widthMm: shelfW, heightMm: shelfD, outerRing: makeRectRing(shelfW, shelfD), features: [] },
   ];
-  for (let s = 1; s <= cfg.shelfCount; s++) {
+  const dadoWRef = t + cfg.toleranceMm;
+  const clearBodyHRef = H - toeH - dadoWRef * 2;
+  const actualShelves = clearBodyHRef > dadoWRef + 24 ? Math.min(cfg.shelfCount, Math.floor(clearBodyHRef / (dadoWRef + 24))) : 0;
+  for (let s = 1; s <= actualShelves; s++) {
     parts.push({ id: `cab-shelf-${s}`, label: `Shelf ${s}`, widthMm: shelfW, heightMm: shelfD, outerRing: makeRectRing(shelfW, shelfD), features: [] });
   }
   if (cfg.includeBackPanel) {
     const bw = round2(W - 2 * (t - dadoD) - 1);
-    const bh = round2(H - toeH - 2 * (t - dadoD) - 1);
+    const bh = round2(Math.max(40, H - toeH - 2 * (t - dadoD) - 1));
     parts.push({ id: "cab-back", label: "Back Panel", widthMm: bw, heightMm: bh, outerRing: makeRectRing(bw, bh), features: [] });
   }
 
@@ -547,16 +567,41 @@ function buildCabinetCarcass(cfg: PlywoodConfig): PlywoodBuildOutput {
     { id: "cab3d-top", name: "Top", kind: "box", boolOp: "union", visible: true, xMm: 0, yMm: 0, zMm: H - t * 0.5, widthMm: W - 2 * t, depthMm: shelfD, heightMm: t, rotXDeg: 0, rotYDeg: 0, rotZDeg: 0, bevelMm: 0, colorHex: "#d6a874" },
     { id: "cab3d-bot", name: "Bottom", kind: "box", boolOp: "union", visible: true, xMm: 0, yMm: 0, zMm: toeH + t * 0.5, widthMm: W - 2 * t, depthMm: shelfD, heightMm: t, rotXDeg: 0, rotYDeg: 0, rotZDeg: 0, bevelMm: 0, colorHex: "#d6a874" },
   ];
-  for (let s = 1; s <= cfg.shelfCount; s++) {
-    const sy = toeH + ((H - toeH) * s) / (cfg.shelfCount + 1);
+  for (let s = 1; s <= actualShelves; s++) {
+    const sy = toeH + dadoWRef + (clearBodyHRef * s) / (actualShelves + 1);
     solids3d.push({ id: `cab3d-s-${s}`, name: `Shelf ${s}`, kind: "box", boolOp: "union", visible: true, xMm: 0, yMm: 0, zMm: sy, widthMm: W - 2 * t, depthMm: shelfD, heightMm: t, rotXDeg: 0, rotYDeg: 0, rotZDeg: 0, bevelMm: 0, colorHex: "#deb887" });
+  }
+  if (cfg.includeBackPanel) {
+    solids3d.push({
+      id: "cab3d-back",
+      name: "Back Panel",
+      kind: "box",
+      boolOp: "union",
+      visible: true,
+      xMm: 0,
+      yMm: D * 0.5 - backT * 0.5,
+      zMm: (toeH + H) * 0.5,
+      widthMm: W - 2 * (t - dadoD),
+      depthMm: backT,
+      heightMm: H - toeH,
+      rotXDeg: 0,
+      rotYDeg: 0,
+      rotZDeg: 0,
+      bevelMm: 0,
+      colorHex: "#b8844f",
+    });
+  }
+
+  const warnings: string[] = [];
+  if (actualShelves < cfg.shelfCount) {
+    warnings.push(`Cabinet height (${H} mm) fits ${actualShelves} fixed shelf(s) cleanly with ${t} mm plywood. Increase Height H for more shelves.`);
   }
 
   return {
     parts,
     solids3d,
-    warnings: [],
-    cutListSummary: `${parts.length} cabinet panels · ${cfg.shelfCount} shelves · ${dadoD} mm dados${cfg.includeShelfPins32mm ? " · 32mm shelf pins" : ""}`,
+    warnings,
+    cutListSummary: `${parts.length} cabinet panels · ${W}×${D}×${H} mm · ${actualShelves} shelves · ${dadoD} mm dados${cfg.includeShelfPins32mm ? " · 32mm pins" : ""}`,
   };
 }
 
@@ -1125,8 +1170,8 @@ export function buildPlywoodSendPayload(
       name: `${part.label} Outline`,
       kind: "polyline",
       visible: true,
-      xMm: round2(pl.xMm + pl.widthMm * 0.5 - nesting.sheetWidthMm * 0.5),
-      yMm: round2(pl.yMm + pl.heightMm * 0.5 - nesting.sheetDepthMm * 0.5),
+      xMm: 0,
+      yMm: 0,
       widthMm: pl.widthMm,
       heightMm: pl.heightMm,
       rotationDeg: 0,
@@ -1193,8 +1238,8 @@ export function buildPlywoodSendPayload(
           name: feat.name,
           kind: "polyline",
           visible: true,
-          xMm: wpts[0][0],
-          yMm: wpts[0][1],
+          xMm: 0,
+          yMm: 0,
           widthMm: 10,
           heightMm: 10,
           rotationDeg: 0,

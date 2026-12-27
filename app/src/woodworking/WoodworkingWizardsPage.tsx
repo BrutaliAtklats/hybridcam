@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import { JobConfig } from "../camEngine";
 import { UI } from "../uiTheme";
 import { shapeToPolylineMm } from "../vectorSketch";
@@ -30,19 +30,90 @@ export const WoodworkingWizardsPage: React.FC<WoodworkingWizardsPageProps> = ({ 
     surfWidthMm: Math.max(150, job.widthMm),
     surfDepthMm: Math.max(150, job.depthMm),
   }));
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [boardFace, setBoardFace] = useState<"top" | "back">("top");
+  const dragRef = useRef<{ sx: number; sy: number; px: number; py: number } | null>(null);
+
   const patch = (p: Partial<WizardConfig>) => setCfg((c) => ({ ...c, ...p }));
+  const resetView = () => {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+  };
 
   const result = useMemo(
     () => buildWizardResult(cfg, job.widthMm, job.depthMm, job.thicknessMm),
     [cfg, job.widthMm, job.depthMm, job.thicknessMm]
   );
 
+  // Build actual Spoilboard Surfacing toolpath preview points (Raster X / Raster Y / Spiral-In)
+  const surfacingPath = useMemo(() => {
+    if (cfg.kind !== "spoilboard") return { d: "", bitDiam: 25.4, passes: 0 };
+    const W = Math.max(80, cfg.surfWidthMm);
+    const D = Math.max(80, cfg.surfDepthMm);
+    const bitDiam = cfg.surfBitToolNumber === 20 ? 38.1 : 25.4;
+    const step = Math.max(6, bitDiam * (Math.max(15, Math.min(85, cfg.surfStepoverPct)) / 100));
+    const pts: [number, number][] = [];
+    const x0 = -W * 0.5, x1 = W * 0.5, y0 = -D * 0.5, y1 = D * 0.5;
+    let passes = 0;
+
+    if (cfg.surfPattern === "spiral") {
+      let ax = x0, bx = x1, ay = y0, by = y1;
+      pts.push([ax, ay]);
+      while (bx > ax && by > ay && passes < 90) {
+        pts.push([bx, ay], [bx, by], [ax, by]);
+        ay += step;
+        passes++;
+        if (ay >= by) break;
+        pts.push([ax, ay]);
+        ax += step;
+        bx -= step;
+        by -= step;
+      }
+    } else if (cfg.surfPattern === "rasterY") {
+      for (let x = x0; x <= x1 + 0.1 && passes < 120; x = Math.min(x1, x + step), passes++) {
+        const fwd = passes % 2 === 0;
+        pts.push([x, fwd ? y0 : y1], [x, fwd ? y1 : y0]);
+        if (x >= x1 - 0.1) break;
+      }
+    } else {
+      for (let y = y0; y <= y1 + 0.1 && passes < 120; y = Math.min(y1, y + step), passes++) {
+        const fwd = passes % 2 === 0;
+        pts.push([fwd ? x0 : x1, y], [fwd ? x1 : x0, y]);
+        if (y >= y1 - 0.1) break;
+      }
+    }
+    const d = pts.map(([px, py], i) => `${i === 0 ? "M" : "L"}${px.toFixed(1)} ${py.toFixed(1)}`).join(" ");
+    return { d, bitDiam, passes };
+  }, [cfg.kind, cfg.surfWidthMm, cfg.surfDepthMm, cfg.surfBitToolNumber, cfg.surfStepoverPct, cfg.surfPattern]);
+
+  const padX = Math.max(36, result.boundsW * 0.14);
+  const padY = Math.max(34, result.boundsD * 0.14);
+  const fullW = result.boundsW + padX * 2;
+  const fullH = result.boundsD + padY * 2;
+  const vbW = fullW / zoom;
+  const vbH = fullH / zoom;
+  const vbX = -fullW * 0.5 + (fullW - vbW) * 0.5 - pan.x;
+  const vbY = -fullH * 0.5 + (fullH - vbH) * 0.5 - pan.y;
+  const dimFont = Math.max(8, result.boundsW * 0.025);
+
+  const miniBtn: React.CSSProperties = {
+    padding: "4px 8px",
+    borderRadius: 6,
+    border: "1px solid var(--hc-border-strong, #30363d)",
+    background: "var(--hc-subpanel-bg, #11161f)",
+    color: "var(--hc-text, #e2e8f0)",
+    fontSize: 11,
+    fontWeight: 600,
+    cursor: "pointer",
+  };
+
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "340px 1fr", gap: 14, height: "100%", minHeight: 0 }}>
+    <div style={{ display: "grid", gridTemplateColumns: "355px 1fr", gap: 14, height: "100%", minHeight: 0 }}>
       {/* LEFT WIZARD PICKER & PARAMETERS */}
       <div style={{ display: "flex", flexDirection: "column", gap: 10, overflowY: "auto", paddingRight: 4 }}>
         <div style={UI.panel}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: "#93c5fd", letterSpacing: 0.6, marginBottom: 8 }}>
+          <div style={{ fontSize: 11, fontWeight: 700, color: "var(--hc-section-title, #93c5fd)", letterSpacing: 0.6, marginBottom: 8 }}>
             WOODWORKING WIZARDS &amp; SHOP UTILITIES
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
@@ -52,44 +123,56 @@ export const WoodworkingWizardsPage: React.FC<WoodworkingWizardsPageProps> = ({ 
                 <button
                   key={w.id}
                   type="button"
-                  onClick={() => patch({ kind: w.id })}
+                  onClick={() => {
+                    patch({ kind: w.id });
+                    resetView();
+                  }}
                   style={{
                     textAlign: "left",
                     padding: "7px 8px",
                     borderRadius: 7,
-                    border: active ? "1px solid #38bdf8" : "1px solid #30363d",
-                    background: active ? "rgba(37, 99, 235, 0.24)" : "#161b22",
-                    color: active ? "#f8fafc" : "#cbd5e1",
+                    border: active ? "1px solid var(--hc-accent-secondary, #38bdf8)" : "1px solid var(--hc-border-strong, #30363d)",
+                    background: active ? "rgba(56, 189, 248, 0.14)" : "var(--hc-subpanel-bg, #11161f)",
+                    color: active ? "var(--hc-text, #f8fafc)" : "var(--hc-muted, #cbd5e1)",
                     cursor: "pointer",
                   }}
                 >
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 4 }}>
                     <span style={{ fontSize: 11.5, fontWeight: 700 }}>{w.title}</span>
-                    <span style={{ fontSize: 8.5, padding: "1px 4px", borderRadius: 4, background: active ? "#0284c7" : "#21262d", color: "#e2e8f0" }}>
+                    <span
+                      style={{
+                        fontSize: 8.5,
+                        padding: "1px 4px",
+                        borderRadius: 4,
+                        background: active ? "var(--hc-accent, #2563eb)" : "var(--hc-panel-bg, #1f252e)",
+                        color: "#fff",
+                        fontWeight: 700,
+                      }}
+                    >
                       {w.badge}
                     </span>
                   </div>
-                  <div style={{ fontSize: 10, color: "#94a3b8", marginTop: 2 }}>{w.subtitle}</div>
+                  <div style={{ fontSize: 10, color: "var(--hc-muted, #94a3b8)", marginTop: 2 }}>{w.subtitle}</div>
                 </button>
               );
             })}
           </div>
         </div>
 
-        {/* Dynamic Parameter Card */}
+        {/* Dynamic Parameter Card (Full-width dropdowns so text never clips!) */}
         <div style={UI.panel}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: "#93c5fd", letterSpacing: 0.6, marginBottom: 8 }}>
+          <div style={{ fontSize: 11, fontWeight: 700, color: "var(--hc-section-title, #93c5fd)", letterSpacing: 0.6, marginBottom: 8 }}>
             WIZARD PARAMETERS
           </div>
 
           {cfg.kind === "spoilboard" && (
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
               <label style={UI.label}>
-                Area Width (mm)
+                Area Width X (mm)
                 <input type="number" min={80} max={2500} value={cfg.surfWidthMm} onChange={(e) => patch({ surfWidthMm: Number(e.target.value) || 300 })} style={UI.input} />
               </label>
               <label style={UI.label}>
-                Area Depth (mm)
+                Area Depth Y (mm)
                 <input type="number" min={80} max={2500} value={cfg.surfDepthMm} onChange={(e) => patch({ surfDepthMm: Number(e.target.value) || 300 })} style={UI.input} />
               </label>
               <label style={UI.label}>
@@ -100,22 +183,22 @@ export const WoodworkingWizardsPage: React.FC<WoodworkingWizardsPageProps> = ({ 
                 Stepover (%)
                 <input type="number" min={20} max={85} value={cfg.surfStepoverPct} onChange={(e) => patch({ surfStepoverPct: Number(e.target.value) || 45 })} style={UI.input} />
               </label>
-              <label style={UI.label}>
+              <label style={{ ...UI.label, gridColumn: "1 / -1" }}>
                 Surfacing Bit
                 <select value={cfg.surfBitToolNumber} onChange={(e) => patch({ surfBitToolNumber: Number(e.target.value) as 19 | 20 })} style={UI.input}>
-                  <option value={19}>1&quot; (25.4 mm) Flycutter</option>
-                  <option value={20}>1.5&quot; (38.1 mm) Slab Bit</option>
+                  <option value={19}>1&quot; (25.4 mm) Spoilboard Flycutter</option>
+                  <option value={20}>1.5&quot; (38.1 mm) Slab Flattening Bit</option>
                 </select>
               </label>
-              <label style={UI.label}>
-                Path Pattern
+              <label style={{ ...UI.label, gridColumn: "1 / -1" }}>
+                Surfacing Path Pattern
                 <select value={cfg.surfPattern} onChange={(e) => patch({ surfPattern: e.target.value as WizardConfig["surfPattern"] })} style={UI.input}>
-                  <option value="rasterX">Raster Along X</option>
-                  <option value="rasterY">Raster Along Y</option>
-                  <option value="spiral">Spiral-In</option>
+                  <option value="rasterX">Raster Along X (Horizontal Passes)</option>
+                  <option value="rasterY">Raster Along Y (Vertical Passes)</option>
+                  <option value="spiral">Spiral-In (Continuous Perimeter)</option>
                 </select>
               </label>
-              <label style={UI.label}>
+              <label style={{ ...UI.label, gridColumn: cfg.surfGridType === "none" ? "1 / -1" : undefined }}>
                 Hole Grid Add-On
                 <select value={cfg.surfGridType} onChange={(e) => patch({ surfGridType: e.target.value as WizardConfig["surfGridType"] })} style={UI.input}>
                   <option value="none">None (Flatten Only)</option>
@@ -150,7 +233,7 @@ export const WoodworkingWizardsPage: React.FC<WoodworkingWizardsPageProps> = ({ 
                 Corner Radius (mm)
                 <input type="number" min={0} max={80} value={cfg.boardCornerRadiusMm} onChange={(e) => patch({ boardCornerRadiusMm: Number(e.target.value) || 15 })} style={UI.input} />
               </label>
-              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "#cbd5e1", gridColumn: "1 / -1" }}>
+              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "var(--hc-text, #cbd5e1)", gridColumn: "1 / -1" }}>
                 <input type="checkbox" checked={cfg.includeJuiceGroove} onChange={(e) => patch({ includeJuiceGroove: e.target.checked })} />
                 Include Juice Groove (Ballnose / Core-Box)
               </label>
@@ -166,7 +249,7 @@ export const WoodworkingWizardsPage: React.FC<WoodworkingWizardsPageProps> = ({ 
                   </label>
                 </>
               )}
-              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "#cbd5e1", gridColumn: "1 / -1" }}>
+              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "var(--hc-text, #cbd5e1)", gridColumn: "1 / -1" }}>
                 <input type="checkbox" checked={cfg.includeDishPocket} onChange={(e) => patch({ includeDishPocket: e.target.checked })} />
                 Carve Serving Tray / Catch-All Dish Pocket
               </label>
@@ -182,8 +265,15 @@ export const WoodworkingWizardsPage: React.FC<WoodworkingWizardsPageProps> = ({ 
                   </label>
                 </>
               )}
-              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "#cbd5e1", gridColumn: "1 / -1" }}>
-                <input type="checkbox" checked={cfg.includeFingerHandles} onChange={(e) => patch({ includeFingerHandles: e.target.checked })} />
+              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "var(--hc-text, #cbd5e1)", gridColumn: "1 / -1" }}>
+                <input
+                  type="checkbox"
+                  checked={cfg.includeFingerHandles}
+                  onChange={(e) => {
+                    patch({ includeFingerHandles: e.target.checked });
+                    if (!e.target.checked) setBoardFace("top");
+                  }}
+                />
                 Include Recessed Underside Finger Handles
               </label>
             </div>
@@ -228,18 +318,14 @@ export const WoodworkingWizardsPage: React.FC<WoodworkingWizardsPageProps> = ({ 
 
           {cfg.kind === "flutedPanel" && (
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-              <label style={UI.label}>
+              <label style={{ ...UI.label, gridColumn: "1 / -1" }}>
                 Texture Style
                 <select value={cfg.panelPattern} onChange={(e) => patch({ panelPattern: e.target.value as WizardConfig["panelPattern"] })} style={UI.input}>
-                  <option value="fluted">Fluted / Reeded</option>
-                  <option value="wave">Organic Sine Wave</option>
-                  <option value="scallop">Hand-Carved Scallop</option>
-                  <option value="basketweave">Basketweave</option>
+                  <option value="fluted">Fluted / Reeded Architectural Slats</option>
+                  <option value="wave">Organic Flowing Sine Wave</option>
+                  <option value="scallop">Hand-Carved Scallop Gouges</option>
+                  <option value="basketweave">Cross-Hatched Basketweave</option>
                 </select>
-              </label>
-              <label style={UI.label}>
-                Flute Spacing (mm)
-                <input type="number" min={5} max={50} value={cfg.fluteSpacingMm} onChange={(e) => patch({ fluteSpacingMm: Number(e.target.value) || 14 })} style={UI.input} />
               </label>
               <label style={UI.label}>
                 Panel W (mm)
@@ -250,11 +336,15 @@ export const WoodworkingWizardsPage: React.FC<WoodworkingWizardsPageProps> = ({ 
                 <input type="number" min={80} max={1500} value={cfg.panelDepthMm} onChange={(e) => patch({ panelDepthMm: Number(e.target.value) || 220 })} style={UI.input} />
               </label>
               <label style={UI.label}>
+                Flute Spacing (mm)
+                <input type="number" min={5} max={50} value={cfg.fluteSpacingMm} onChange={(e) => patch({ fluteSpacingMm: Number(e.target.value) || 14 })} style={UI.input} />
+              </label>
+              <label style={UI.label}>
                 Max Depth (mm)
                 <input type="number" min={1} max={15} step={0.5} value={cfg.fluteDepthMm} onChange={(e) => patch({ fluteDepthMm: Number(e.target.value) || 4 })} style={UI.input} />
               </label>
-              <label style={UI.label}>
-                End Ramp (%)
+              <label style={{ ...UI.label, gridColumn: "1 / -1" }}>
+                Smooth End-Ramp (%)
                 <input type="number" min={0} max={45} value={cfg.fluteRampPct} onChange={(e) => patch({ fluteRampPct: Number(e.target.value) || 12 })} style={UI.input} />
               </label>
             </div>
@@ -298,11 +388,11 @@ export const WoodworkingWizardsPage: React.FC<WoodworkingWizardsPageProps> = ({ 
 
           {cfg.kind === "twoSidedFlip" && (
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-              <label style={UI.label}>
+              <label style={{ ...UI.label, gridColumn: "1 / -1" }}>
                 Flip Axis
                 <select value={cfg.flipAxis} onChange={(e) => patch({ flipAxis: e.target.value as "X" | "Y" })} style={UI.input}>
-                  <option value="X">Flip Over X-Axis (Top↔Bottom)</option>
-                  <option value="Y">Flip Over Y-Axis (Left↔Right)</option>
+                  <option value="X">Flip Over X-Axis (Top ↔ Bottom)</option>
+                  <option value="Y">Flip Over Y-Axis (Left ↔ Right)</option>
                 </select>
               </label>
               <label style={UI.label}>
@@ -317,15 +407,15 @@ export const WoodworkingWizardsPage: React.FC<WoodworkingWizardsPageProps> = ({ 
                 Dowel Ø (mm)
                 <select value={cfg.dowelDiamMm} onChange={(e) => patch({ dowelDiamMm: Number(e.target.value) })} style={UI.input}>
                   <option value={6.0}>6.0 mm Dowel</option>
-                  <option value={6.35}>1/4&quot; (6.35 mm) Dowel</option>
+                  <option value={6.35}>1/4&quot; (6.35 mm)</option>
                   <option value={8.0}>8.0 mm Dowel</option>
                 </select>
               </label>
-              <label style={UI.label}>
+              <label style={{ ...UI.label, gridColumn: "1 / -1" }}>
                 Hole Depth (mm)
                 <input type="number" min={5} max={25} value={cfg.dowelDepthMm} onChange={(e) => patch({ dowelDepthMm: Number(e.target.value) || 12 })} style={UI.input} />
               </label>
-              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "#cbd5e1", gridColumn: "1 / -1" }}>
+              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "var(--hc-text, #cbd5e1)", gridColumn: "1 / -1" }}>
                 <input type="checkbox" checked={cfg.asymmetricFoolproofPin} onChange={(e) => patch({ asymmetricFoolproofPin: e.target.checked })} />
                 Foolproof Asymmetric Center Pin (prevents 180° flip error)
               </label>
@@ -343,82 +433,471 @@ export const WoodworkingWizardsPage: React.FC<WoodworkingWizardsPageProps> = ({ 
         </button>
       </div>
 
-      {/* RIGHT PREVIEW */}
-      <div style={{ ...UI.panel, display: "flex", flexDirection: "column", minHeight: 0, overflow: "hidden" }}>
-        <div style={{ marginBottom: 8 }}>
-          <div style={{ fontSize: 13, fontWeight: 700, color: "#f8fafc" }}>{result.summary}</div>
-          <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 2 }}>
-            Generates {result.payload.shapes.length} vector element(s) &amp; {result.payload.operations.length} pre-configured CNC operation(s)
+      {/* RIGHT TAILORED PREVIEW WORKBENCH */}
+      <div style={{ ...UI.panel, display: "flex", flexDirection: "column", minHeight: 0, overflow: "hidden", gap: 8 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <div>
+            <div style={{ fontSize: 13.5, fontWeight: 700, color: "var(--hc-text, #f8fafc)" }}>{result.summary}</div>
+            <div style={{ fontSize: 11, color: "var(--hc-muted, #94a3b8)", marginTop: 2 }}>
+              Generates <strong style={{ color: "#38bdf8" }}>{result.payload.shapes.length}</strong> vector element(s) &amp;{" "}
+              <strong style={{ color: "#4ade80" }}>{result.payload.operations.length}</strong> pre-configured CNC operation(s)
+            </div>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            {cfg.kind === "cuttingBoard" && cfg.includeFingerHandles && (
+              <div style={{ display: "flex", gap: 3, background: "var(--hc-subpanel-bg, #11161f)", padding: 3, borderRadius: 8, border: "1px solid var(--hc-border-strong, #30363d)" }}>
+                <button
+                  type="button"
+                  onClick={() => setBoardFace("top")}
+                  style={{
+                    padding: "4px 10px",
+                    borderRadius: 6,
+                    border: "none",
+                    fontSize: 11,
+                    fontWeight: 700,
+                    cursor: "pointer",
+                    background: boardFace === "top" ? "var(--hc-accent, #2563eb)" : "transparent",
+                    color: boardFace === "top" ? "#fff" : "var(--hc-muted, #94a3b8)",
+                  }}
+                >
+                  Top Face
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBoardFace("back")}
+                  style={{
+                    padding: "4px 10px",
+                    borderRadius: 6,
+                    border: "none",
+                    fontSize: 11,
+                    fontWeight: 700,
+                    cursor: "pointer",
+                    background: boardFace === "back" ? "var(--hc-accent, #2563eb)" : "transparent",
+                    color: boardFace === "back" ? "#fff" : "var(--hc-muted, #94a3b8)",
+                  }}
+                >
+                  Underside (Handles)
+                </button>
+              </div>
+            )}
+            <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+              <button type="button" onClick={() => setZoom((z) => Math.min(5, Number((z * 1.25).toFixed(2))))} style={miniBtn}>+</button>
+              <span style={{ fontSize: 10.5, color: "#94a3b8", minWidth: 38, textAlign: "center" }}>{Math.round(zoom * 100)}%</span>
+              <button type="button" onClick={() => setZoom((z) => Math.max(0.6, Number((z / 1.25).toFixed(2))))} style={miniBtn}>−</button>
+              <button type="button" onClick={resetView} style={miniBtn}>Fit</button>
+            </div>
           </div>
         </div>
 
-        <div style={{ flex: 1, minHeight: 260, background: "#0b0f17", borderRadius: 8, border: "1px solid #1e293b", display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
+        {/* Main Interactive Canvas */}
+        <div style={{ flex: 1, minHeight: 270, background: "#0c1018", borderRadius: 10, border: "1px solid var(--hc-border-strong, #1e293b)", position: "relative", overflow: "hidden" }}>
           <svg
-            viewBox={`${-result.boundsW * 0.56} ${-result.boundsD * 0.56} ${result.boundsW * 1.12} ${result.boundsD * 1.12}`}
-            style={{ width: "100%", height: "100%" }}
+            viewBox={`${vbX} ${vbY} ${vbW} ${vbH}`}
+            style={{ width: "100%", height: "100%", display: "block", cursor: dragRef.current ? "grabbing" : "grab", userSelect: "none" }}
             preserveAspectRatio="xMidYMid meet"
+            onWheel={(e) => {
+              e.preventDefault();
+              const f = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+              setZoom((z) => Math.max(0.6, Math.min(6, Number((z * f).toFixed(3)))));
+            }}
+            onPointerDown={(e) => {
+              if (e.button !== 0) return;
+              (e.currentTarget as Element).setPointerCapture(e.pointerId);
+              dragRef.current = { sx: e.clientX, sy: e.clientY, px: pan.x, py: pan.y };
+            }}
+            onPointerMove={(e) => {
+              const d = dragRef.current;
+              if (!d) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              const s = Math.max(vbW / Math.max(1, rect.width), vbH / Math.max(1, rect.height));
+              setPan({ x: d.px + (e.clientX - d.sx) * s, y: d.py + (e.clientY - d.sy) * s });
+            }}
+            onPointerUp={() => {
+              dragRef.current = null;
+            }}
           >
-            {/* Stock Outline */}
-            <rect
-              x={-result.boundsW * 0.5}
-              y={-result.boundsD * 0.5}
-              width={result.boundsW}
-              height={result.boundsD}
-              fill="#231c15"
-              stroke="#64748b"
-              strokeDasharray="4 3"
-              strokeWidth={Math.max(1, result.boundsW * 0.0025)}
-            />
-            <g transform="scale(1, -1)">
-              {result.shapes.map((s) => {
-                if (s.kind === "circle") {
-                  return (
-                    <circle
-                      key={s.id}
-                      cx={s.xMm}
-                      cy={s.yMm}
-                      r={Math.max(1.5, s.widthMm * 0.5)}
-                      fill="rgba(244, 63, 94, 0.35)"
-                      stroke="#fb7185"
-                      strokeWidth={Math.max(0.8, result.boundsW * 0.002)}
-                    />
-                  );
-                }
-                const pts = shapeToPolylineMm(s);
-                if (pts.length < 2) return null;
-                const d = pts.map(([px, py], pi) => `${pi === 0 ? "M" : "L"}${px} ${py}`).join(" ");
-                const strokeCol = s.construction
-                  ? "#fb923c"
-                  : s.role === "cutout"
-                  ? "#38bdf8"
-                  : cfg.kind === "keyhole"
-                  ? "#f59e0b"
-                  : "#4ade80";
-                return (
-                  <g key={s.id}>
-                    <path
-                      d={d}
-                      fill={s.kind === "rect" && !s.construction ? "rgba(56, 189, 248, 0.12)" : "none"}
-                      stroke={strokeCol}
-                      strokeDasharray={s.construction ? "5 3" : undefined}
-                      strokeWidth={Math.max(1.1, result.boundsW * 0.003)}
-                      strokeLinecap="round"
-                    />
-                    {cfg.kind === "keyhole" && pts.length >= 2 && (
-                      <circle cx={pts[0][0]} cy={pts[0][1]} r={5} fill="#f59e0b" stroke="#fff" strokeWidth={1} />
-                    )}
-                  </g>
-                );
-              })}
+            <defs>
+              {/* Warm Hardwood Grain Pattern */}
+              <pattern id="wizWoodGrain" width="120" height="24" patternUnits="userSpaceOnUse">
+                <rect width="120" height="24" fill="#6b4426" />
+                <path d="M0 6 Q30 3 60 6 T120 6" stroke="#53331b" strokeWidth="1.4" fill="none" opacity="0.65" />
+                <path d="M0 15 Q35 18 70 15 T120 15" stroke="#7d5230" strokeWidth="1.1" fill="none" opacity="0.5" />
+              </pattern>
+              {/* MDF Spoilboard Texture */}
+              <pattern id="wizMdf" width="40" height="40" patternUnits="userSpaceOnUse">
+                <rect width="40" height="40" fill="#3a2f24" />
+                <path d="M40 0 L0 0 0 40" fill="none" stroke="#473a2c" strokeWidth="0.8" />
+              </pattern>
+              {/* Soft Dish Pocket Gradient */}
+              <radialGradient id="wizDishGrad" cx="50%" cy="50%" r="65%">
+                <stop offset="0%" stopColor="#462b16" />
+                <stop offset="82%" stopColor="#5a381d" />
+                <stop offset="100%" stopColor="#2e1b0d" />
+              </radialGradient>
+            </defs>
+
+            {/* Stock / Board Base Backdrop */}
+            {cfg.kind !== "cuttingBoard" && (
+              <rect
+                x={-result.boundsW * 0.5}
+                y={-result.boundsD * 0.5}
+                width={result.boundsW}
+                height={result.boundsD}
+                rx={cfg.kind === "flutedPanel" ? 4 : 2}
+                fill={cfg.kind === "spoilboard" ? "url(#wizMdf)" : "url(#wizWoodGrain)"}
+                stroke={cfg.kind === "spoilboard" ? "#92400e" : "#a16207"}
+                strokeWidth={Math.max(1.2, result.boundsW * 0.003)}
+              />
+            )}
+
+            {/* Top Overall Width Dimension Arrow */}
+            <g>
+              <line
+                x1={-result.boundsW * 0.5}
+                y1={-result.boundsD * 0.5 - padY * 0.36}
+                x2={result.boundsW * 0.5}
+                y2={-result.boundsD * 0.5 - padY * 0.36}
+                stroke="#64748b"
+                strokeWidth={Math.max(0.8, result.boundsW * 0.002)}
+              />
+              <text
+                x={0}
+                y={-result.boundsD * 0.5 - padY * 0.48}
+                fill="#94a3b8"
+                fontSize={dimFont}
+                fontWeight={700}
+                textAnchor="middle"
+              >
+                {result.boundsW} mm × {result.boundsD} mm
+              </text>
             </g>
+
+            {/* SPECIALIZED RENDERERS PER WIZARD */}
+            <g transform="scale(1, -1)">
+              {/* 1. SPOILBOARD SURFACING: Actual Flycutter Swath + Centerline Passes + MFT Holes! */}
+              {cfg.kind === "spoilboard" && (
+                <>
+                  <path
+                    d={surfacingPath.d}
+                    fill="none"
+                    stroke="rgba(56, 189, 248, 0.2)"
+                    strokeWidth={surfacingPath.bitDiam}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  <path
+                    d={surfacingPath.d}
+                    fill="none"
+                    stroke="#38bdf8"
+                    strokeWidth={Math.max(1.1, result.boundsW * 0.0035)}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  {result.shapes
+                    .filter((s) => s.kind === "circle")
+                    .map((s) => (
+                      <g key={s.id}>
+                        <circle
+                          cx={s.xMm}
+                          cy={s.yMm}
+                          r={s.widthMm * 0.5}
+                          fill="#0f172a"
+                          stroke="#fb7185"
+                          strokeWidth={Math.max(1.1, result.boundsW * 0.003)}
+                        />
+                        <circle cx={s.xMm} cy={s.yMm} r={Math.max(1.2, s.widthMm * 0.14)} fill="#fb7185" />
+                      </g>
+                    ))}
+                  {/* Origin marker */}
+                  <circle cx={-cfg.surfWidthMm * 0.5} cy={-cfg.surfDepthMm * 0.5} r={Math.max(5, result.boundsW * 0.015)} fill="#22c55e" stroke="#fff" strokeWidth={1.2} />
+                </>
+              )}
+
+              {/* 2. CUTTING BOARD & SERVING TRAY: Clean Top Face OR Flipped Underside Finger Handles */}
+              {cfg.kind === "cuttingBoard" &&
+                result.shapes.map((s) => {
+                  const isOuter = s.name.includes("Outer");
+                  const isJuice = s.name.includes("Juice");
+                  const isDish = s.name.includes("Dish");
+                  const isHandle = s.name.includes("Handle");
+                  const showBack = cfg.includeFingerHandles && boardFace === "back";
+                  if (isOuter) {
+                    return (
+                      <rect
+                        key={s.id}
+                        x={s.xMm - s.widthMm * 0.5}
+                        y={s.yMm - s.heightMm * 0.5}
+                        width={s.widthMm}
+                        height={s.heightMm}
+                        rx={s.cornerRadiusMm}
+                        fill="url(#wizWoodGrain)"
+                        stroke="#38bdf8"
+                        strokeWidth={Math.max(1.4, result.boundsW * 0.004)}
+                      />
+                    );
+                  }
+                  if (isJuice && !showBack) {
+                    return (
+                      <g key={s.id}>
+                        <rect
+                          x={s.xMm - s.widthMm * 0.5}
+                          y={s.yMm - s.heightMm * 0.5}
+                          width={s.widthMm}
+                          height={s.heightMm}
+                          rx={s.cornerRadiusMm}
+                          fill="none"
+                          stroke="#2b190c"
+                          strokeWidth={Math.max(6, result.boundsW * 0.024)}
+                        />
+                        <rect
+                          x={s.xMm - s.widthMm * 0.5}
+                          y={s.yMm - s.heightMm * 0.5}
+                          width={s.widthMm}
+                          height={s.heightMm}
+                          rx={s.cornerRadiusMm}
+                          fill="none"
+                          stroke="#d99b62"
+                          strokeOpacity={0.55}
+                          strokeWidth={Math.max(2, result.boundsW * 0.008)}
+                        />
+                      </g>
+                    );
+                  }
+                  if (isDish && !showBack) {
+                    return (
+                      <rect
+                        key={s.id}
+                        x={s.xMm - s.widthMm * 0.5}
+                        y={s.yMm - s.heightMm * 0.5}
+                        width={s.widthMm}
+                        height={s.heightMm}
+                        rx={s.cornerRadiusMm}
+                        fill="url(#wizDishGrad)"
+                        stroke="#2b190c"
+                        strokeWidth={Math.max(2.2, result.boundsW * 0.007)}
+                      />
+                    );
+                  }
+                  if (isHandle && showBack) {
+                    return (
+                      <g key={s.id}>
+                        <rect
+                          x={s.xMm - s.widthMm * 0.5}
+                          y={s.yMm - s.heightMm * 0.5}
+                          width={s.widthMm}
+                          height={s.heightMm}
+                          rx={s.cornerRadiusMm}
+                          fill="#2b190c"
+                          stroke="#d99b62"
+                          strokeWidth={Math.max(1.6, result.boundsW * 0.0045)}
+                        />
+                        <rect
+                          x={s.xMm - s.widthMm * 0.5 + 2.5}
+                          y={s.yMm - s.heightMm * 0.5 + 2.5}
+                          width={Math.max(2, s.widthMm - 5)}
+                          height={Math.max(2, s.heightMm - 5)}
+                          rx={Math.max(1, s.cornerRadiusMm - 2)}
+                          fill="#1c0f06"
+                          stroke="#38bdf8"
+                          strokeOpacity={0.5}
+                          strokeWidth={Math.max(0.8, result.boundsW * 0.0022)}
+                        />
+                      </g>
+                    );
+                  }
+                  return null;
+                })}
+
+              {/* 3. KEYHOLE WALL SLOTS: Shaded T-Slot Undercut + Entry Bore + Return Motion Arrows */}
+              {cfg.kind === "keyhole" &&
+                result.shapes.map((s) => {
+                  const pts = shapeToPolylineMm(s);
+                  if (pts.length < 2) return null;
+                  const [sx, sy] = pts[0];
+                  const [ex, ey] = pts[pts.length - 1];
+                  return (
+                    <g key={s.id}>
+                      {/* Hidden undercut T-slot shadow */}
+                      <line x1={sx} y1={sy} x2={ex} y2={ey} stroke="rgba(56,189,248,0.28)" strokeWidth={13} strokeLinecap="round" />
+                      {/* Narrow top slot */}
+                      <line x1={sx} y1={sy} x2={ex} y2={ey} stroke="#0f172a" strokeWidth={6} strokeLinecap="round" />
+                      {/* Entry Plunge Bore */}
+                      <circle cx={sx} cy={sy} r={7.5} fill="#0f172a" stroke="#f59e0b" strokeWidth={2.2} />
+                      <circle cx={sx} cy={sy} r={2.5} fill="#fbbf24" />
+                      {/* Bidirectional safe path line */}
+                      <line x1={sx} y1={sy} x2={ex} y2={ey} stroke="#38bdf8" strokeWidth={1.6} strokeDasharray="3 2" />
+                    </g>
+                  );
+                })}
+
+              {/* 4. FLUTED / WAVE / SCALLOP / BASKETWEAVE: 3D-Lit Concave Shaded Grooves! */}
+              {cfg.kind === "flutedPanel" &&
+                result.shapes.map((s) => {
+                  const pts = shapeToPolylineMm(s);
+                  if (pts.length < 2) return null;
+                  const d = pts.map(([px, py], i) => `${i === 0 ? "M" : "L"}${px} ${py}`).join(" ");
+                  const grooveW = Math.max(4, Math.min(12, cfg.fluteSpacingMm * 0.68));
+                  return (
+                    <g key={s.id}>
+                      {/* Dark carved trough */}
+                      <path d={d} fill="none" stroke="#26160b" strokeWidth={grooveW} strokeLinecap="round" strokeLinejoin="round" />
+                      {/* Soft lit inner bevel */}
+                      <path d={d} fill="none" stroke="#9a683f" strokeWidth={grooveW * 0.42} strokeLinecap="round" strokeLinejoin="round" opacity={0.65} />
+                      {/* Subtle centerline */}
+                      <path d={d} fill="none" stroke="#38bdf8" strokeWidth={0.7} strokeOpacity={0.55} />
+                    </g>
+                  );
+                })}
+
+              {/* 5. JOINERY LIBRARY: Mortise/Loose Tenon OR Sliding Dovetail with Air Lead-In/Out */}
+              {cfg.kind === "joinery" &&
+                result.shapes.map((s) => {
+                  if (s.kind === "rect") {
+                    const isMortise = s.name.includes("Mortise");
+                    return (
+                      <rect
+                        key={s.id}
+                        x={s.xMm - s.widthMm * 0.5}
+                        y={s.yMm - s.heightMm * 0.5}
+                        width={s.widthMm}
+                        height={s.heightMm}
+                        rx={s.cornerRadiusMm}
+                        fill={isMortise ? "#231409" : "#d9b382"}
+                        stroke={isMortise ? "#f59e0b" : "#38bdf8"}
+                        strokeWidth={Math.max(1.2, result.boundsW * 0.004)}
+                      />
+                    );
+                  }
+                  const pts = shapeToPolylineMm(s);
+                  if (pts.length < 2) return null;
+                  const [sx, sy] = pts[0];
+                  const [ex, ey] = pts[pts.length - 1];
+                  return (
+                    <g key={s.id}>
+                      {/* Dovetail channel */}
+                      <line x1={sx} y1={sy} x2={ex} y2={ey} stroke="#231409" strokeWidth={cfg.jointWidthMm} />
+                      <line x1={sx} y1={sy} x2={ex} y2={ey} stroke="#f59e0b" strokeWidth={1.6} strokeDasharray="4 3" />
+                      {/* Air lead-in & lead-out circles */}
+                      <circle cx={sx} cy={sy} r={4.5} fill="#22c55e" stroke="#fff" strokeWidth={1} />
+                      <circle cx={ex} cy={ey} r={4.5} fill="#38bdf8" stroke="#fff" strokeWidth={1} />
+                    </g>
+                  );
+                })}
+
+              {/* 6. TWO-SIDED FLIP DOWELS: Flip Axis + Symmetrical Pins + Highlighted Foolproof Pin */}
+              {cfg.kind === "twoSidedFlip" &&
+                result.shapes.map((s, idx) => {
+                  if (s.construction) {
+                    const pts = shapeToPolylineMm(s);
+                    if (pts.length < 2) return null;
+                    return (
+                      <line
+                        key={s.id}
+                        x1={pts[0][0]}
+                        y1={pts[0][1]}
+                        x2={pts[1][0]}
+                        y2={pts[1][1]}
+                        stroke="#fb923c"
+                        strokeDasharray="8 5"
+                        strokeWidth={Math.max(1.4, result.boundsW * 0.004)}
+                      />
+                    );
+                  }
+                  if (s.kind === "circle") {
+                    const isFoolproof = cfg.asymmetricFoolproofPin && idx === 1;
+                    return (
+                      <g key={s.id}>
+                        <circle
+                          cx={s.xMm}
+                          cy={s.yMm}
+                          r={Math.max(4, s.widthMm * 0.8)}
+                          fill={isFoolproof ? "rgba(250, 204, 21, 0.22)" : "rgba(56, 189, 248, 0.2)"}
+                          stroke={isFoolproof ? "#facc15" : "#38bdf8"}
+                          strokeWidth={1.4}
+                        />
+                        <circle cx={s.xMm} cy={s.yMm} r={Math.max(2.5, s.widthMm * 0.45)} fill={isFoolproof ? "#facc15" : "#fb7185"} />
+                      </g>
+                    );
+                  }
+                  return null;
+                })}
+            </g>
+
+            {/* Upright Unflipped Contextual Annotations */}
+            {cfg.kind === "twoSidedFlip" && (
+              <text
+                x={0}
+                y={result.boundsD * 0.5 + padY * 0.55}
+                fill="#fb923c"
+                fontSize={dimFont}
+                fontWeight={700}
+                textAnchor="middle"
+              >
+                ↻ Flip Workpiece Over {cfg.flipAxis}-Axis Centerline {cfg.asymmetricFoolproofPin ? "· Yellow = Foolproof Offset Pin" : ""}
+              </text>
+            )}
+            {cfg.kind === "joinery" && cfg.joineryKind === "mortiseTenon" && (
+              <>
+                <text x={0} y={-28 - cfg.jointWidthMm * 0.75 - 5} fill="#fbbf24" fontSize={dimFont * 0.88} fontWeight={700} textAnchor="middle">
+                  MORTISE POCKETS (+{cfg.jointClearanceMm} mm)
+                </text>
+                <text x={0} y={28 + cfg.jointWidthMm * 0.75 + 11} fill="#7dd3fc" fontSize={dimFont * 0.88} fontWeight={700} textAnchor="middle">
+                  MATCHING LOOSE TENONS (-{cfg.jointClearanceMm} mm)
+                </text>
+              </>
+            )}
+            {cfg.kind === "spoilboard" && (
+              <text x={0} y={result.boundsD * 0.5 + padY * 0.55} fill="#7dd3fc" fontSize={dimFont * 0.92} fontWeight={700} textAnchor="middle">
+                {surfacingPath.passes} Surfacing Passes · Ø{surfacingPath.bitDiam} mm Flycutter · {cfg.surfStepoverPct}% Stepover
+              </text>
+            )}
+            {cfg.kind === "cuttingBoard" && cfg.includeFingerHandles && (
+              <text x={0} y={result.boundsD * 0.5 + padY * 0.55} fill="#7dd3fc" fontSize={dimFont * 0.88} fontWeight={700} textAnchor="middle">
+                {boardFace === "back"
+                  ? "UNDERSIDE (FLIPPED) · Two 9 mm Deep Recessed Finger Handle Pockets"
+                  : "TOP FACE · Switch to 'Underside (Handles)' above to inspect recessed back-side grips"}
+              </text>
+            )}
           </svg>
+
+          {/* Keyhole Side-View Safe-Retract Mini Diagram Overlay (Bottom-Right) */}
+          {cfg.kind === "keyhole" && (
+            <div
+              style={{
+                position: "absolute",
+                bottom: 10,
+                right: 10,
+                background: "rgba(13, 17, 23, 0.94)",
+                border: "1px solid #22c55e",
+                borderRadius: 8,
+                padding: "6px 10px",
+                width: 235,
+              }}
+            >
+              <div style={{ fontSize: 9.5, fontWeight: 700, color: "#4ade80", marginBottom: 4 }}>
+                SIDE-VIEW SAFE RETRACT MOTION
+              </div>
+              <svg viewBox="0 0 215 62" style={{ width: "100%", height: 58, display: "block" }}>
+                <rect x="4" y="20" width="207" height="38" fill="#4b2e1e" stroke="#94a3b8" strokeWidth="1" />
+                {/* Entry bore + undercut pocket */}
+                <rect x="34" y="20" width="22" height="24" fill="#0c1018" />
+                <rect x="46" y="34" width="125" height="12" fill="#0c1018" />
+                {/* Motion path: Down -> Right -> Left back to bore -> Up */}
+                <path d="M 45 6 V 40 H 162" fill="none" stroke="#38bdf8" strokeWidth="2" />
+                <path d="M 162 43 H 45 V 6" fill="none" stroke="#4ade80" strokeWidth="1.6" strokeDasharray="4 2" />
+                <circle cx="45" cy="40" r="3.2" fill="#f59e0b" />
+                <text x="64" y="14" fill="#7dd3fc" fontSize="8.5" fontWeight="700">1. Plunge → 2. Cut</text>
+                <text x="64" y="54" fill="#4ade80" fontSize="8.5" fontWeight="700">3. Return to Bore → 4. Retract</text>
+              </svg>
+            </div>
+          )}
         </div>
 
-        {/* Shop Notes */}
-        <div style={{ marginTop: 10, background: "rgba(56, 189, 248, 0.08)", border: "1px solid #1e3a5f", borderRadius: 7, padding: "8px 10px" }}>
-          <div style={{ fontSize: 10.5, fontWeight: 700, color: "#7dd3fc", marginBottom: 4 }}>WORKSHOP NOTES</div>
+        {/* Shop Notes Footer */}
+        <div style={{ background: "rgba(56, 189, 248, 0.08)", border: "1px solid var(--hc-border-strong, #1e3a5f)", borderRadius: 8, padding: "8px 10px" }}>
+          <div style={{ fontSize: 10.5, fontWeight: 700, color: "var(--hc-section-title, #7dd3fc)", marginBottom: 3 }}>WORKSHOP NOTES</div>
           {result.notes.map((n, i) => (
-            <div key={i} style={{ fontSize: 11, color: "#cbd5e1", lineHeight: 1.45 }}>
+            <div key={i} style={{ fontSize: 11, color: "var(--hc-text, #cbd5e1)", lineHeight: 1.45 }}>
               • {n}
             </div>
           ))}

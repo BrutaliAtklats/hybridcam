@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import { JobConfig } from "../camEngine";
 import { SolidModelNode } from "../solidCsg";
 import { UI } from "../uiTheme";
@@ -10,6 +10,7 @@ import {
   PlywoodBuilderKind,
   PlywoodConfig,
 } from "./plywoodEngine";
+import { Plywood3DPreview } from "./Plywood3DPreview";
 import { DogboneStyle, WoodworkingSendPayload } from "./woodworkingTypes";
 
 interface PlywoodStudioPageProps {
@@ -31,10 +32,10 @@ const BUILDER_CARDS: Array<{ id: PlywoodBuilderKind; title: string; subtitle: st
 const SHEET_PRESETS: Array<{ label: string; w: number; d: number }> = [
   { label: "Sync Job", w: 0, d: 0 },
   { label: "600 × 600", w: 600, d: 600 },
-  { label: "610 × 1220 (2×4')", w: 1220, d: 610 },
-  { label: "1220 × 1220 (4×4')", w: 1220, d: 1220 },
-  { label: "1525 × 1525 (Birch)", w: 1525, d: 1525 },
-  { label: "2440 × 1220 (4×8')", w: 2440, d: 1220 },
+  { label: "610 × 1220", w: 1220, d: 610 },
+  { label: "1220 × 1220", w: 1220, d: 1220 },
+  { label: "1525 × 1525", w: 1525, d: 1525 },
+  { label: "2440 × 1220", w: 2440, d: 1220 },
 ];
 
 export const PlywoodStudioPage: React.FC<PlywoodStudioPageProps> = ({ job, solidModels, onSendPayload }) => {
@@ -46,8 +47,20 @@ export const PlywoodStudioPage: React.FC<PlywoodStudioPageProps> = ({ job, solid
   }));
   const [viewMode, setViewMode] = useState<"sheet" | "iso3d">("sheet");
   const [activeSheetIdx, setActiveSheetIdx] = useState(0);
+  const [hoveredPartId, setHoveredPartId] = useState<string | null>(null);
+  const [explodeAmount, setExplodeAmount] = useState(0);
+  const [camTrigger, setCamTrigger] = useState<{ preset: "iso" | "front" | "top"; seq: number }>({ preset: "iso", seq: 0 });
+
+  // Interactive Pan & Zoom for Flat Cut-Sheet Canvas
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const dragRef = useRef<{ sx: number; sy: number; px: number; py: number } | null>(null);
 
   const patch = (p: Partial<PlywoodConfig>) => setCfg((c) => ({ ...c, ...p }));
+  const resetSheetView = () => {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+  };
 
   const buildOut = useMemo(() => buildPlywoodDesign(cfg, solidModels), [cfg, solidModels]);
   const nesting = useMemo(
@@ -69,57 +82,67 @@ export const PlywoodStudioPage: React.FC<PlywoodStudioPageProps> = ({ job, solid
     [nesting.placements, safeSheetIdx]
   );
 
+  const hoveredPlacement = hoveredPartId
+    ? currentSheetPlacements.find((p) => p.partId === hoveredPartId) ?? null
+    : null;
+  const hoveredPart = hoveredPlacement
+    ? buildOut.parts.find((p) => p.id === hoveredPlacement.partId) ?? null
+    : null;
+
   const handleSend = (targetStep: "toolpaths" | "layout") => {
     const payload = buildPlywoodSendPayload(cfg, buildOut, nesting, safeSheetIdx, targetStep);
     onSendPayload(payload);
   };
 
-  // Isometric 3D wireframe projection helper for assembled preview
-  const isoView = useMemo(() => {
-    const solids = buildOut.solids3d;
-    const proj = (x: number, y: number, z: number): [number, number] => {
-      const ix = (x - y) * 0.866;
-      const iy = (x + y) * 0.42 - z * 0.92;
-      return [ix, iy];
-    };
-    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-    const boxes = solids.map((s) => {
-      const hx = s.widthMm * 0.5;
-      const hy = s.depthMm * 0.5;
-      const hz = s.heightMm * 0.5;
-      const corners: [number, number, number][] = [
-        [s.xMm - hx, s.yMm - hy, s.zMm - hz],
-        [s.xMm + hx, s.yMm - hy, s.zMm - hz],
-        [s.xMm + hx, s.yMm + hy, s.zMm - hz],
-        [s.xMm - hx, s.yMm + hy, s.zMm - hz],
-        [s.xMm - hx, s.yMm - hy, s.zMm + hz],
-        [s.xMm + hx, s.yMm - hy, s.zMm + hz],
-        [s.xMm + hx, s.yMm + hy, s.zMm + hz],
-        [s.xMm - hx, s.yMm + hy, s.zMm + hz],
-      ];
-      const pts = corners.map(([x, y, z]) => proj(x, y, z));
-      for (const [px, py] of pts) {
-        if (px < minX) minX = px;
-        if (px > maxX) maxX = px;
-        if (py < minY) minY = py;
-        if (py > maxY) maxY = py;
-      }
-      return { id: s.id, name: s.name, color: s.colorHex || "#d6a874", pts, zOrder: s.xMm + s.yMm + s.zMm };
-    });
-    boxes.sort((a, b) => a.zOrder - b.zOrder);
-    const pad = 24;
-    const vbW = Math.max(100, maxX - minX + pad * 2);
-    const vbH = Math.max(100, maxY - minY + pad * 2);
-    return { boxes, viewBox: `${minX - pad} ${minY - pad} ${vbW} ${vbH}` };
-  }, [buildOut.solids3d]);
+  // Compute clean SVG viewBox with zoom & pan + space for dimension rulers
+  const padL = Math.max(36, cfg.sheetWidthMm * 0.065);
+  const padT = Math.max(30, cfg.sheetDepthMm * 0.055);
+  const padR = Math.max(24, cfg.sheetWidthMm * 0.04);
+  const padB = Math.max(28, cfg.sheetDepthMm * 0.05);
+  const fullW = cfg.sheetWidthMm + padL + padR;
+  const fullH = cfg.sheetDepthMm + padT + padB;
+  const vbW = fullW / zoom;
+  const vbH = fullH / zoom;
+  const vbX = -padL + (fullW - vbW) * 0.5 - pan.x;
+  const vbY = -padT + (fullH - vbH) * 0.5 - pan.y;
+
+  // Dynamic ruler tick interval (50 / 100 / 200 / 500 mm)
+  const tickStep = cfg.sheetWidthMm > 1400 ? 250 : cfg.sheetWidthMm > 700 ? 100 : 50;
+  const xTicks: number[] = [];
+  for (let x = 0; x <= cfg.sheetWidthMm; x += tickStep) xTicks.push(x);
+  const yTicks: number[] = [];
+  for (let y = 0; y <= cfg.sheetDepthMm; y += tickStep) yTicks.push(y);
+  const baseFont = Math.max(8, cfg.sheetWidthMm * 0.0155);
+
+  const segBtn = (active: boolean): React.CSSProperties => ({
+    padding: "4px 11px",
+    borderRadius: 6,
+    border: "none",
+    fontSize: 11.5,
+    fontWeight: 700,
+    cursor: "pointer",
+    background: active ? "var(--hc-accent, #2563eb)" : "transparent",
+    color: active ? "#fff" : "var(--hc-muted, #94a3b8)",
+  });
+
+  const miniToolBtn: React.CSSProperties = {
+    padding: "4px 8px",
+    borderRadius: 6,
+    border: "1px solid var(--hc-border-strong, #30363d)",
+    background: "var(--hc-subpanel-bg, #11161f)",
+    color: "var(--hc-text, #e2e8f0)",
+    fontSize: 11,
+    fontWeight: 600,
+    cursor: "pointer",
+  };
 
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "330px 1fr", gap: 14, height: "100%", minHeight: 0 }}>
+    <div style={{ display: "grid", gridTemplateColumns: "340px 1fr", gap: 14, height: "100%", minHeight: 0 }}>
       {/* LEFT CONTROLS */}
       <div style={{ display: "flex", flexDirection: "column", gap: 10, overflowY: "auto", paddingRight: 4 }}>
         {/* Builder Selector */}
         <div style={UI.panel}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: "#93c5fd", letterSpacing: 0.6, marginBottom: 8 }}>
+          <div style={{ fontSize: 11, fontWeight: 700, color: "var(--hc-section-title, #93c5fd)", letterSpacing: 0.6, marginBottom: 8 }}>
             PLYWOOD &amp; FLAT-PACK BUILDER
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
@@ -130,26 +153,45 @@ export const PlywoodStudioPage: React.FC<PlywoodStudioPageProps> = ({ job, solid
                   key={b.id}
                   type="button"
                   onClick={() => {
-                    patch({ builder: b.id });
+                    if (b.id === "cabinet" && cfg.boxHeightMm < 240) {
+                      patch({
+                        builder: b.id,
+                        boxWidthMm: Math.max(cfg.boxWidthMm, 360),
+                        boxDepthMm: Math.max(cfg.boxDepthMm, 220),
+                        boxHeightMm: 420,
+                      });
+                    } else {
+                      patch({ builder: b.id });
+                    }
                     setActiveSheetIdx(0);
+                    resetSheetView();
                   }}
                   style={{
                     textAlign: "left",
                     padding: "7px 8px",
                     borderRadius: 7,
-                    border: active ? "1px solid #38bdf8" : "1px solid #30363d",
-                    background: active ? "rgba(37, 99, 235, 0.24)" : "#161b22",
-                    color: active ? "#f8fafc" : "#cbd5e1",
+                    border: active ? "1px solid var(--hc-accent-secondary, #38bdf8)" : "1px solid var(--hc-border-strong, #30363d)",
+                    background: active ? "rgba(56, 189, 248, 0.14)" : "var(--hc-subpanel-bg, #11161f)",
+                    color: active ? "var(--hc-text, #f8fafc)" : "var(--hc-muted, #cbd5e1)",
                     cursor: "pointer",
                   }}
                 >
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 4 }}>
                     <span style={{ fontSize: 11.5, fontWeight: 700 }}>{b.title}</span>
-                    <span style={{ fontSize: 8.5, padding: "1px 4px", borderRadius: 4, background: active ? "#0284c7" : "#21262d", color: "#e2e8f0" }}>
+                    <span
+                      style={{
+                        fontSize: 8.5,
+                        padding: "1px 4px",
+                        borderRadius: 4,
+                        background: active ? "var(--hc-accent, #2563eb)" : "var(--hc-panel-bg, #1f252e)",
+                        color: "#fff",
+                        fontWeight: 700,
+                      }}
+                    >
                       {b.badge}
                     </span>
                   </div>
-                  <div style={{ fontSize: 10, color: "#94a3b8", marginTop: 2 }}>{b.subtitle}</div>
+                  <div style={{ fontSize: 10, color: "var(--hc-muted, #94a3b8)", marginTop: 2 }}>{b.subtitle}</div>
                 </button>
               );
             })}
@@ -158,7 +200,7 @@ export const PlywoodStudioPage: React.FC<PlywoodStudioPageProps> = ({ job, solid
 
         {/* Sheet & Caliper Thickness */}
         <div style={UI.panel}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: "#93c5fd", letterSpacing: 0.6, marginBottom: 8 }}>
+          <div style={{ fontSize: 11, fontWeight: 700, color: "var(--hc-section-title, #93c5fd)", letterSpacing: 0.6, marginBottom: 8 }}>
             SHEET GOODS &amp; CALIPER FIT
           </div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginBottom: 8 }}>
@@ -166,19 +208,20 @@ export const PlywoodStudioPage: React.FC<PlywoodStudioPageProps> = ({ job, solid
               <button
                 key={sp.label}
                 type="button"
-                onClick={() =>
+                onClick={() => {
                   patch({
                     sheetWidthMm: sp.w === 0 ? job.widthMm : sp.w,
                     sheetDepthMm: sp.d === 0 ? job.depthMm : sp.d,
-                  })
-                }
+                  });
+                  resetSheetView();
+                }}
                 style={{
                   fontSize: 10,
-                  padding: "3px 6px",
+                  padding: "3px 7px",
                   borderRadius: 5,
-                  border: "1px solid #30363d",
-                  background: "#161b22",
-                  color: "#cbd5e1",
+                  border: "1px solid var(--hc-border-strong, #30363d)",
+                  background: "var(--hc-subpanel-bg, #11161f)",
+                  color: "var(--hc-text, #cbd5e1)",
                   cursor: "pointer",
                 }}
               >
@@ -208,7 +251,7 @@ export const PlywoodStudioPage: React.FC<PlywoodStudioPageProps> = ({ job, solid
 
         {/* Builder-Specific Parameters */}
         <div style={UI.panel}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: "#93c5fd", letterSpacing: 0.6, marginBottom: 8 }}>
+          <div style={{ fontSize: 11, fontWeight: 700, color: "var(--hc-section-title, #93c5fd)", letterSpacing: 0.6, marginBottom: 8 }}>
             DIMENSIONS &amp; JOINERY
           </div>
           {cfg.builder !== "toleranceComb" && (
@@ -240,7 +283,7 @@ export const PlywoodStudioPage: React.FC<PlywoodStudioPageProps> = ({ job, solid
                 Dividers
                 <input type="number" min={0} max={4} value={cfg.dividerCount} onChange={(e) => patch({ dividerCount: Number(e.target.value) || 0 })} style={UI.input} />
               </label>
-              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "#cbd5e1", gridColumn: "1 / -1" }}>
+              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "var(--hc-text, #cbd5e1)", gridColumn: "1 / -1" }}>
                 <input type="checkbox" checked={cfg.includeLid} onChange={(e) => patch({ includeLid: e.target.checked })} />
                 Include Interlocking Top Lid
               </label>
@@ -262,11 +305,11 @@ export const PlywoodStudioPage: React.FC<PlywoodStudioPageProps> = ({ job, solid
                 <input type="number" min={0} max={150} value={cfg.toeKickHeightMm} onChange={(e) => patch({ toeKickHeightMm: Number(e.target.value) || 0 })} style={UI.input} />
               </label>
               <div style={{ display: "flex", flexDirection: "column", justifyContent: "center", gap: 4 }}>
-                <label style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 11, color: "#cbd5e1" }}>
+                <label style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 11, color: "var(--hc-text, #cbd5e1)" }}>
                   <input type="checkbox" checked={cfg.includeBackPanel} onChange={(e) => patch({ includeBackPanel: e.target.checked })} />
                   Back Panel Rabbet
                 </label>
-                <label style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 11, color: "#cbd5e1" }}>
+                <label style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 11, color: "var(--hc-text, #cbd5e1)" }}>
                   <input type="checkbox" checked={cfg.includeShelfPins32mm} onChange={(e) => patch({ includeShelfPins32mm: e.target.checked })} />
                   32mm Shelf Pins
                 </label>
@@ -293,8 +336,8 @@ export const PlywoodStudioPage: React.FC<PlywoodStudioPageProps> = ({ job, solid
                     borderRadius: 6,
                     fontSize: 11,
                     fontWeight: 600,
-                    border: cfg.furniturePreset === id ? "1px solid #38bdf8" : "1px solid #30363d",
-                    background: cfg.furniturePreset === id ? "#1e3a8a" : "#161b22",
+                    border: cfg.furniturePreset === id ? "1px solid var(--hc-accent-secondary, #38bdf8)" : "1px solid var(--hc-border-strong, #30363d)",
+                    background: cfg.furniturePreset === id ? "var(--hc-accent, #2563eb)" : "var(--hc-subpanel-bg, #11161f)",
                     color: "#f8fafc",
                     cursor: "pointer",
                   }}
@@ -351,16 +394,16 @@ export const PlywoodStudioPage: React.FC<PlywoodStudioPageProps> = ({ job, solid
           )}
 
           {cfg.builder === "toleranceComb" && (
-            <div style={{ fontSize: 11, color: "#94a3b8", lineHeight: 1.45 }}>
-              Cuts 5 engraved test slots from <strong style={{ color: "#f8fafc" }}>{(cfg.thicknessMm - 0.1).toFixed(1)} mm</strong> to{" "}
-              <strong style={{ color: "#f8fafc" }}>{(cfg.thicknessMm + 0.3).toFixed(1)} mm</strong> plus a mating test tab out of scrap plywood.
+            <div style={{ fontSize: 11, color: "var(--hc-muted, #94a3b8)", lineHeight: 1.45 }}>
+              Cuts 5 engraved test slots from <strong style={{ color: "var(--hc-text, #f8fafc)" }}>{(cfg.thicknessMm - 0.1).toFixed(1)} mm</strong> to{" "}
+              <strong style={{ color: "var(--hc-text, #f8fafc)" }}>{(cfg.thicknessMm + 0.3).toFixed(1)} mm</strong> plus a mating test tab out of scrap plywood.
             </div>
           )}
         </div>
 
         {/* Dogbones, Grain & Nesting */}
         <div style={UI.panel}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: "#93c5fd", letterSpacing: 0.6, marginBottom: 8 }}>
+          <div style={{ fontSize: 11, fontWeight: 700, color: "var(--hc-section-title, #93c5fd)", letterSpacing: 0.6, marginBottom: 8 }}>
             DOGBONES, GRAIN &amp; NESTING
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 8 }}>
@@ -388,15 +431,15 @@ export const PlywoodStudioPage: React.FC<PlywoodStudioPageProps> = ({ job, solid
             <label style={UI.label}>
               Face Grain Axis
               <select value={cfg.grainAxis} onChange={(e) => patch({ grainAxis: e.target.value as "X" | "Y" })} style={UI.input}>
-                <option value="X">Along X (Horizontal)</option>
-                <option value="Y">Along Y (Vertical)</option>
+                <option value="X">Along X (Horiz)</option>
+                <option value="Y">Along Y (Vert)</option>
               </select>
             </label>
           </div>
-          <div style={{ display: "flex", gap: 12, fontSize: 11, color: "#cbd5e1" }}>
+          <div style={{ display: "flex", gap: 12, fontSize: 11, color: "var(--hc-text, #cbd5e1)" }}>
             <label style={{ display: "flex", alignItems: "center", gap: 5 }}>
               <input type="checkbox" checked={cfg.grainLocked} onChange={(e) => patch({ grainLocked: e.target.checked })} />
-              Lock Grain (no 90° rot)
+              Lock Grain
             </label>
             <label style={{ display: "flex", alignItems: "center", gap: 5 }}>
               <input type="checkbox" checked={cfg.engraveLabels} onChange={(e) => patch({ engraveLabels: e.target.checked })} />
@@ -424,23 +467,31 @@ export const PlywoodStudioPage: React.FC<PlywoodStudioPageProps> = ({ job, solid
         </div>
       </div>
 
-      {/* RIGHT PREVIEW CANVAS */}
-      <div style={{ ...UI.panel, display: "flex", flexDirection: "column", minHeight: 0, overflow: "hidden" }}>
-        {/* Header Bar */}
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: 8, flexWrap: "wrap" }}>
+      {/* RIGHT PRECISION VIEWPORT */}
+      <div style={{ ...UI.panel, display: "flex", flexDirection: "column", minHeight: 0, overflow: "hidden", gap: 8 }}>
+        {/* Viewport Header Bar */}
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
           <div>
-            <div style={{ fontSize: 13, fontWeight: 700, color: "#f8fafc" }}>{buildOut.cutListSummary}</div>
-            <div style={{ fontSize: 11, color: "#94a3b8" }}>
-              Nested across <strong style={{ color: "#38bdf8" }}>{nesting.sheetCount}</strong> sheet(s) · Utilization{" "}
-              <strong style={{ color: "#4ade80" }}>{nesting.utilizationPct}%</strong>
+            <div style={{ fontSize: 13.5, fontWeight: 700, color: "var(--hc-text, #f8fafc)" }}>{buildOut.cutListSummary}</div>
+            <div style={{ fontSize: 11, color: "var(--hc-muted, #94a3b8)", display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+              <span>
+                Sheets: <strong style={{ color: "#38bdf8" }}>{nesting.sheetCount}</strong>
+              </span>
+              <span>
+                Utilization: <strong style={{ color: "#4ade80" }}>{nesting.utilizationPct}%</strong>
+              </span>
+              <span>
+                Grain: <strong style={{ color: "#fbbf24" }}>{cfg.grainAxis === "X" ? "Horizontal (X)" : "Vertical (Y)"}</strong>
+              </span>
               {nesting.unplacedCount > 0 && (
-                <span style={{ color: "#f87171", marginLeft: 8 }}>
-                  ⚠ {nesting.unplacedCount} part(s) exceed sheet size — increase Sheet W/D!
+                <span style={{ color: "#f87171", fontWeight: 700 }}>
+                  ⚠ {nesting.unplacedCount} part(s) exceed sheet size!
                 </span>
               )}
             </div>
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             {nesting.sheetCount > 1 && viewMode === "sheet" && (
               <div style={{ display: "flex", gap: 3 }}>
                 {Array.from({ length: nesting.sheetCount }, (_, i) => (
@@ -452,9 +503,9 @@ export const PlywoodStudioPage: React.FC<PlywoodStudioPageProps> = ({ job, solid
                       padding: "4px 8px",
                       borderRadius: 5,
                       fontSize: 11,
-                      fontWeight: 600,
-                      border: safeSheetIdx === i ? "1px solid #38bdf8" : "1px solid #30363d",
-                      background: safeSheetIdx === i ? "#0284c7" : "#161b22",
+                      fontWeight: 700,
+                      border: safeSheetIdx === i ? "1px solid var(--hc-accent-secondary, #38bdf8)" : "1px solid var(--hc-border-strong, #30363d)",
+                      background: safeSheetIdx === i ? "var(--hc-accent, #0284c7)" : "var(--hc-subpanel-bg, #161b22)",
                       color: "#fff",
                       cursor: "pointer",
                     }}
@@ -464,38 +515,13 @@ export const PlywoodStudioPage: React.FC<PlywoodStudioPageProps> = ({ job, solid
                 ))}
               </div>
             )}
-            <div style={{ display: "flex", background: "#0d1117", padding: 3, borderRadius: 7, border: "1px solid #30363d" }}>
-              <button
-                type="button"
-                onClick={() => setViewMode("sheet")}
-                style={{
-                  padding: "4px 10px",
-                  borderRadius: 5,
-                  border: "none",
-                  fontSize: 11,
-                  fontWeight: 600,
-                  cursor: "pointer",
-                  background: viewMode === "sheet" ? "#2563eb" : "transparent",
-                  color: viewMode === "sheet" ? "#fff" : "#94a3b8",
-                }}
-              >
+
+            <div style={{ display: "flex", background: "var(--hc-bg, #0d1117)", padding: 3, borderRadius: 8, border: "1px solid var(--hc-border-strong, #30363d)" }}>
+              <button type="button" onClick={() => setViewMode("sheet")} style={segBtn(viewMode === "sheet")}>
                 Flat Cut-Sheet
               </button>
-              <button
-                type="button"
-                onClick={() => setViewMode("iso3d")}
-                style={{
-                  padding: "4px 10px",
-                  borderRadius: 5,
-                  border: "none",
-                  fontSize: 11,
-                  fontWeight: 600,
-                  cursor: "pointer",
-                  background: viewMode === "iso3d" ? "#2563eb" : "transparent",
-                  color: viewMode === "iso3d" ? "#fff" : "#94a3b8",
-                }}
-              >
-                3D Assembled
+              <button type="button" onClick={() => setViewMode("iso3d")} style={segBtn(viewMode === "iso3d")}>
+                3D Interactive
               </button>
             </div>
           </div>
@@ -503,67 +529,280 @@ export const PlywoodStudioPage: React.FC<PlywoodStudioPageProps> = ({ job, solid
 
         {/* Warnings */}
         {buildOut.warnings.length > 0 && (
-          <div style={{ background: "rgba(245, 158, 11, 0.14)", border: "1px solid #f59e0b", borderRadius: 7, padding: "6px 10px", marginBottom: 8, fontSize: 11, color: "#fde68a" }}>
+          <div style={{ background: "rgba(245, 158, 11, 0.14)", border: "1px solid #f59e0b", borderRadius: 7, padding: "6px 10px", fontSize: 11, color: "#fde68a" }}>
             {buildOut.warnings.map((w, i) => (
               <div key={i}>⚠ {w}</div>
             ))}
           </div>
         )}
 
-        {/* Main SVG Preview */}
-        <div style={{ flex: 1, minHeight: 300, background: "#0b0f17", borderRadius: 8, border: "1px solid #1e293b", display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden", position: "relative" }}>
+        {/* Main Viewport Canvas Container */}
+        <div
+          style={{
+            flex: 1,
+            minHeight: 300,
+            background: "#0c1018",
+            borderRadius: 10,
+            border: "1px solid var(--hc-border-strong, #1e293b)",
+            position: "relative",
+            overflow: "hidden",
+          }}
+        >
+          {/* Floating Viewport Controls (Top-Right) */}
+          <div
+            style={{
+              position: "absolute",
+              top: 10,
+              right: 10,
+              zIndex: 10,
+              display: "flex",
+              alignItems: "center",
+              gap: 5,
+              background: "rgba(13, 17, 23, 0.88)",
+              backdropFilter: "blur(6px)",
+              padding: "4px 6px",
+              borderRadius: 8,
+              border: "1px solid var(--hc-border-strong, #30363d)",
+            }}
+          >
+            {viewMode === "sheet" ? (
+              <>
+                <button type="button" onClick={() => setZoom((z) => Math.min(6, Number((z * 1.25).toFixed(2))))} style={miniToolBtn} title="Zoom In">
+                  +
+                </button>
+                <span style={{ fontSize: 10.5, color: "#94a3b8", minWidth: 38, textAlign: "center" }}>{Math.round(zoom * 100)}%</span>
+                <button type="button" onClick={() => setZoom((z) => Math.max(0.6, Number((z / 1.25).toFixed(2))))} style={miniToolBtn} title="Zoom Out">
+                  −
+                </button>
+                <button type="button" onClick={resetSheetView} style={miniToolBtn} title="Fit Sheet">
+                  Fit
+                </button>
+              </>
+            ) : (
+              <>
+                <span style={{ fontSize: 10.5, color: "#94a3b8", marginLeft: 2 }}>Explode:</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.02}
+                  value={explodeAmount}
+                  onChange={(e) => setExplodeAmount(Number(e.target.value))}
+                  style={{ width: 80, accentColor: "#38bdf8" }}
+                  title="Exploded Assembly View"
+                />
+                <button type="button" onClick={() => setCamTrigger((t) => ({ preset: "iso", seq: t.seq + 1 }))} style={miniToolBtn}>
+                  Iso
+                </button>
+                <button type="button" onClick={() => setCamTrigger((t) => ({ preset: "front", seq: t.seq + 1 }))} style={miniToolBtn}>
+                  Front
+                </button>
+                <button type="button" onClick={() => setCamTrigger((t) => ({ preset: "top", seq: t.seq + 1 }))} style={miniToolBtn}>
+                  Top
+                </button>
+              </>
+            )}
+          </div>
+
+          {/* Floating Hovered Part Inspector Pill (Top-Left in Flat Cut-Sheet mode) */}
+          {viewMode === "sheet" && hoveredPlacement && hoveredPart && (
+            <div
+              style={{
+                position: "absolute",
+                top: 10,
+                left: 10,
+                zIndex: 10,
+                background: "rgba(13, 17, 23, 0.92)",
+                border: "1px solid #38bdf8",
+                borderRadius: 8,
+                padding: "6px 10px",
+                fontSize: 11,
+                color: "#f8fafc",
+                pointerEvents: "none",
+              }}
+            >
+              <div style={{ fontWeight: 700, color: "#7dd3fc" }}>{hoveredPlacement.label}</div>
+              <div style={{ color: "#cbd5e1", marginTop: 1 }}>
+                Size: <strong>{hoveredPlacement.widthMm} × {hoveredPlacement.heightMm} mm</strong>
+                {hoveredPlacement.rotated90 ? " · Rotated 90°" : ""}
+              </div>
+              {hoveredPart.features.length > 0 && (
+                <div style={{ color: "#fbbf24", fontSize: 10.5 }}>
+                  Features: {hoveredPart.features.length} internal ops (dados / pins / slots)
+                </div>
+              )}
+            </div>
+          )}
+
           {viewMode === "sheet" ? (
             <svg
-              viewBox={`-20 -20 ${cfg.sheetWidthMm + 40} ${cfg.sheetDepthMm + 40}`}
-              style={{ width: "100%", height: "100%", maxHeight: "100%" }}
+              viewBox={`${vbX} ${vbY} ${vbW} ${vbH}`}
+              style={{
+                width: "100%",
+                height: "100%",
+                display: "block",
+                cursor: dragRef.current ? "grabbing" : "grab",
+                userSelect: "none",
+              }}
               preserveAspectRatio="xMidYMid meet"
+              onWheel={(e) => {
+                e.preventDefault();
+                const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+                setZoom((z) => Math.max(0.6, Math.min(8, Number((z * factor).toFixed(3)))));
+              }}
+              onPointerDown={(e) => {
+                if (e.button !== 0) return;
+                (e.currentTarget as Element).setPointerCapture(e.pointerId);
+                dragRef.current = { sx: e.clientX, sy: e.clientY, px: pan.x, py: pan.y };
+              }}
+              onPointerMove={(e) => {
+                const d = dragRef.current;
+                if (!d) return;
+                const rect = e.currentTarget.getBoundingClientRect();
+                const scaleX = vbW / Math.max(1, rect.width);
+                const scaleY = vbH / Math.max(1, rect.height);
+                const scale = Math.max(scaleX, scaleY);
+                setPan({
+                  x: d.px + (e.clientX - d.sx) * scale,
+                  y: d.py + (e.clientY - d.sy) * scale,
+                });
+              }}
+              onPointerUp={() => {
+                dragRef.current = null;
+              }}
             >
-              {/* Plywood Sheet Background */}
+              <defs>
+                {/* Procedural Baltic Birch Grain Pattern */}
+                <pattern
+                  id="plyBirchGrain"
+                  width={cfg.grainAxis === "X" ? 90 : 24}
+                  height={cfg.grainAxis === "X" ? 24 : 90}
+                  patternUnits="userSpaceOnUse"
+                >
+                  <rect width="100%" height="100%" fill="#35281c" />
+                  {cfg.grainAxis === "X" ? (
+                    <>
+                      <path d="M0 6 Q22 4 45 6 T90 6" stroke="#473524" strokeWidth="1.2" fill="none" />
+                      <path d="M0 14 Q25 16 50 14 T90 14" stroke="#2c2015" strokeWidth="1" fill="none" />
+                      <path d="M0 20 Q20 19 45 21 T90 20" stroke="#4d3a27" strokeWidth="0.9" fill="none" />
+                    </>
+                  ) : (
+                    <>
+                      <path d="M6 0 Q4 22 6 45 T6 90" stroke="#473524" strokeWidth="1.2" fill="none" />
+                      <path d="M14 0 Q16 25 14 50 T14 90" stroke="#2c2015" strokeWidth="1" fill="none" />
+                      <path d="M20 0 Q19 20 21 45 T20 90" stroke="#4d3a27" strokeWidth="0.9" fill="none" />
+                    </>
+                  )}
+                </pattern>
+                <pattern
+                  id="partBirchFill"
+                  width={cfg.grainAxis === "X" ? 80 : 20}
+                  height={cfg.grainAxis === "X" ? 20 : 80}
+                  patternUnits="userSpaceOnUse"
+                >
+                  <rect width="100%" height="100%" fill="#a87c4f" fillOpacity="0.44" />
+                  {cfg.grainAxis === "X" ? (
+                    <path d="M0 7 Q20 5 40 7 T80 7 M0 15 Q25 17 50 15 T80 15" stroke="#deb887" strokeOpacity="0.22" strokeWidth="1" fill="none" />
+                  ) : (
+                    <path d="M7 0 Q5 20 7 40 T7 80 M15 0 Q17 25 15 50 T15 80" stroke="#deb887" strokeOpacity="0.22" strokeWidth="1" fill="none" />
+                  )}
+                </pattern>
+              </defs>
+
+              {/* Sheet Drop Shadow & Stock Plate */}
+              <rect
+                x={3}
+                y={3}
+                width={cfg.sheetWidthMm}
+                height={cfg.sheetDepthMm}
+                fill="rgba(0,0,0,0.45)"
+                rx={2}
+              />
               <rect
                 x={0}
                 y={0}
                 width={cfg.sheetWidthMm}
                 height={cfg.sheetDepthMm}
-                fill="#2b2117"
-                stroke="#854d0e"
-                strokeWidth={Math.max(1.5, cfg.sheetWidthMm * 0.003)}
+                fill="url(#plyBirchGrain)"
+                stroke="#b45309"
+                strokeWidth={Math.max(1.2, cfg.sheetWidthMm * 0.0024)}
               />
-              {/* Grain Direction Indicator */}
-              {cfg.grainAxis === "X" ? (
-                <g opacity={0.35}>
-                  <line x1={20} y1={cfg.sheetDepthMm - 14} x2={cfg.sheetWidthMm - 20} y2={cfg.sheetDepthMm - 14} stroke="#fbbf24" strokeWidth={Math.max(1, cfg.sheetWidthMm * 0.002)} strokeDasharray="8 6" />
-                  <text x={cfg.sheetWidthMm * 0.5} y={cfg.sheetDepthMm - 18} fill="#fbbf24" fontSize={Math.max(10, cfg.sheetWidthMm * 0.018)} textAnchor="middle">
-                    ══ FACE GRAIN (X) ══
-                  </text>
-                </g>
-              ) : (
-                <g opacity={0.35}>
-                  <line x1={18} y1={20} x2={18} y2={cfg.sheetDepthMm - 20} stroke="#fbbf24" strokeWidth={Math.max(1, cfg.sheetWidthMm * 0.002)} strokeDasharray="8 6" />
-                  <text x={24} y={cfg.sheetDepthMm * 0.5} fill="#fbbf24" fontSize={Math.max(10, cfg.sheetWidthMm * 0.018)} transform={`rotate(-90 24 ${cfg.sheetDepthMm * 0.5})`} textAnchor="middle">
-                    ══ FACE GRAIN (Y) ══
-                  </text>
-                </g>
-              )}
+
+              {/* Safe Sheet Margin Dashed Guide */}
+              <rect
+                x={cfg.sheetMarginMm}
+                y={cfg.sheetMarginMm}
+                width={Math.max(10, cfg.sheetWidthMm - cfg.sheetMarginMm * 2)}
+                height={Math.max(10, cfg.sheetDepthMm - cfg.sheetMarginMm * 2)}
+                fill="none"
+                stroke="#64748b"
+                strokeOpacity={0.4}
+                strokeDasharray="6 4"
+                strokeWidth={Math.max(0.7, cfg.sheetWidthMm * 0.0014)}
+              />
+
+              {/* Precision Top (X) Ruler */}
+              <g>
+                <line x1={0} y1={-padT * 0.35} x2={cfg.sheetWidthMm} y2={-padT * 0.35} stroke="#475569" strokeWidth={Math.max(0.8, cfg.sheetWidthMm * 0.0015)} />
+                {xTicks.map((x) => (
+                  <g key={`xt-${x}`}>
+                    <line x1={x} y1={-padT * 0.35} x2={x} y2={-padT * 0.14} stroke="#64748b" strokeWidth={Math.max(0.7, cfg.sheetWidthMm * 0.0014)} />
+                    <text x={x} y={-padT * 0.48} fill="#94a3b8" fontSize={baseFont * 0.85} textAnchor="middle">
+                      {x}
+                    </text>
+                  </g>
+                ))}
+                <text x={cfg.sheetWidthMm * 0.5} y={cfg.sheetDepthMm + padB * 0.68} fill="#fbbf24" fontSize={baseFont * 0.9} fontWeight={700} textAnchor="middle">
+                  {cfg.sheetWidthMm} mm × {cfg.sheetDepthMm} mm × {cfg.thicknessMm} mm · Face Grain: {cfg.grainAxis === "X" ? "↔ X" : "↕ Y"}
+                </text>
+              </g>
+
+              {/* Precision Left (Y) Ruler */}
+              <g>
+                <line x1={-padL * 0.25} y1={0} x2={-padL * 0.25} y2={cfg.sheetDepthMm} stroke="#475569" strokeWidth={Math.max(0.8, cfg.sheetWidthMm * 0.0015)} />
+                {yTicks.map((y) => {
+                  const sy = cfg.sheetDepthMm - y;
+                  return (
+                    <g key={`yt-${y}`}>
+                      <line x1={-padL * 0.25} y1={sy} x2={-padL * 0.08} y2={sy} stroke="#64748b" strokeWidth={Math.max(0.7, cfg.sheetWidthMm * 0.0014)} />
+                      <text x={-padL * 0.34} y={sy + baseFont * 0.3} fill="#94a3b8" fontSize={baseFont * 0.85} textAnchor="end">
+                        {y}
+                      </text>
+                    </g>
+                  );
+                })}
+              </g>
+
+              {/* Origin Marker (Bottom-Left 0,0) */}
+              <g transform={`translate(0, ${cfg.sheetDepthMm})`}>
+                <circle r={Math.max(3.5, cfg.sheetWidthMm * 0.007)} fill="#22c55e" stroke="#fff" strokeWidth={1} />
+              </g>
 
               {/* Nested Parts */}
               {currentSheetPlacements.map((pl) => {
                 const part = buildOut.parts.find((p) => p.id === pl.partId);
                 if (!part) return null;
+                const isHov = hoveredPartId === pl.partId;
                 const mapPt = (lx: number, ly: number): [number, number] => {
                   const rx = pl.rotated90 ? part.heightMm - ly : lx;
                   const ry = pl.rotated90 ? lx : ly;
-                  // Flip Y for SVG screen coordinates (Y=0 at bottom of sheet)
                   return [pl.xMm + rx, cfg.sheetDepthMm - (pl.yMm + ry)];
                 };
                 const polyStr = part.outerRing.map(([lx, ly]) => mapPt(lx, ly).join(",")).join(" ");
                 const [cx, cy] = mapPt(part.widthMm * 0.5, part.heightMm * 0.5);
+                const labelSize = Math.max(7, Math.min(16, pl.widthMm * 0.11, pl.heightMm * 0.18));
                 return (
-                  <g key={pl.partId}>
+                  <g
+                    key={pl.partId}
+                    onMouseEnter={() => setHoveredPartId(pl.partId)}
+                    onMouseLeave={() => setHoveredPartId(null)}
+                    style={{ cursor: "pointer" }}
+                  >
                     <polygon
                       points={polyStr}
-                      fill="rgba(214, 168, 116, 0.34)"
-                      stroke="#38bdf8"
-                      strokeWidth={Math.max(0.9, cfg.sheetWidthMm * 0.0018)}
+                      fill={isHov ? "rgba(56, 189, 248, 0.28)" : "url(#partBirchFill)"}
+                      stroke={isHov ? "#7dd3fc" : "#38bdf8"}
+                      strokeWidth={Math.max(isHov ? 1.5 : 0.9, cfg.sheetWidthMm * (isHov ? 0.0028 : 0.0018))}
                     />
                     {part.features.map((f, fi) => {
                       if (f.kind === "rect" && f.cx !== undefined && f.cy !== undefined && f.wMm && f.hMm) {
@@ -577,9 +816,9 @@ export const PlywoodStudioPage: React.FC<PlywoodStudioPageProps> = ({ job, solid
                             y={fy - rh * 0.5}
                             width={rw}
                             height={rh}
-                            fill="rgba(245, 158, 11, 0.32)"
-                            stroke="#f59e0b"
-                            strokeWidth={Math.max(0.7, cfg.sheetWidthMm * 0.0012)}
+                            fill="rgba(245, 158, 11, 0.36)"
+                            stroke="#fbbf24"
+                            strokeWidth={Math.max(0.7, cfg.sheetWidthMm * 0.0013)}
                           />
                         );
                       }
@@ -590,10 +829,10 @@ export const PlywoodStudioPage: React.FC<PlywoodStudioPageProps> = ({ job, solid
                             key={fi}
                             cx={fx}
                             cy={fy}
-                            r={Math.max(1.2, f.diamMm * 0.5)}
-                            fill="rgba(244, 63, 94, 0.35)"
+                            r={Math.max(1.5, f.diamMm * 0.5)}
+                            fill="rgba(244, 63, 94, 0.42)"
                             stroke="#fb7185"
-                            strokeWidth={Math.max(0.6, cfg.sheetWidthMm * 0.0012)}
+                            strokeWidth={Math.max(0.7, cfg.sheetWidthMm * 0.0013)}
                           />
                         );
                       }
@@ -607,25 +846,26 @@ export const PlywoodStudioPage: React.FC<PlywoodStudioPageProps> = ({ job, solid
                             d={d}
                             fill="none"
                             stroke={f.role === "vcarve" ? "#f472b6" : "#4ade80"}
-                            strokeWidth={Math.max(0.8, cfg.sheetWidthMm * 0.0016)}
+                            strokeWidth={Math.max(0.9, cfg.sheetWidthMm * 0.0017)}
                           />
                         );
                       }
                       if (f.kind === "text" && f.cx !== undefined && f.cy !== undefined && f.text) {
                         const [fx, fy] = mapPt(f.cx, f.cy);
                         return (
-                          <text key={fi} x={fx} y={fy} fill="#f472b6" fontSize={Math.max(6, f.hMm ?? 7)} textAnchor="middle" dominantBaseline="middle">
+                          <text key={fi} x={fx} y={fy} fill="#f472b6" fontSize={Math.max(6, f.hMm ?? 7)} fontWeight={700} textAnchor="middle" dominantBaseline="middle">
                             {f.text}
                           </text>
                         );
                       }
                       return null;
                     })}
+                    {/* Crisp Part Label + Dimensions */}
                     <text
                       x={cx}
-                      y={cy}
+                      y={cy - labelSize * 0.35}
                       fill="#f8fafc"
-                      fontSize={Math.max(9, Math.min(18, pl.widthMm * 0.12, pl.heightMm * 0.2))}
+                      fontSize={labelSize}
                       fontWeight={700}
                       textAnchor="middle"
                       dominantBaseline="middle"
@@ -633,34 +873,40 @@ export const PlywoodStudioPage: React.FC<PlywoodStudioPageProps> = ({ job, solid
                     >
                       {pl.label}
                     </text>
+                    {pl.heightMm >= 34 && pl.widthMm >= 48 && (
+                      <text
+                        x={cx}
+                        y={cy + labelSize * 0.72}
+                        fill="#cbd5e1"
+                        fontSize={Math.max(5.5, labelSize * 0.68)}
+                        textAnchor="middle"
+                        dominantBaseline="middle"
+                        style={{ pointerEvents: "none" }}
+                      >
+                        {pl.widthMm} × {pl.heightMm} mm
+                      </text>
+                    )}
                   </g>
                 );
               })}
             </svg>
           ) : (
-            <svg viewBox={isoView.viewBox} style={{ width: "100%", height: "100%", maxHeight: "100%" }} preserveAspectRatio="xMidYMid meet">
-              {isoView.boxes.map((b) => {
-                const p = b.pts;
-                const poly = (idxs: number[]) => idxs.map((i) => p[i].join(",")).join(" ");
-                return (
-                  <g key={b.id}>
-                    <polygon points={poly([4, 5, 6, 7])} fill={b.color} fillOpacity={0.78} stroke="#0f172a" strokeWidth={1.2} />
-                    <polygon points={poly([0, 1, 5, 4])} fill={b.color} fillOpacity={0.52} stroke="#0f172a" strokeWidth={1.2} />
-                    <polygon points={poly([1, 2, 6, 5])} fill={b.color} fillOpacity={0.65} stroke="#0f172a" strokeWidth={1.2} />
-                  </g>
-                );
-              })}
-            </svg>
+            <Plywood3DPreview solids={buildOut.solids3d} explodeAmount={explodeAmount} cameraTrigger={camTrigger} />
           )}
         </div>
 
-        {/* Legend Footer */}
-        <div style={{ display: "flex", gap: 14, marginTop: 8, fontSize: 10.5, color: "#94a3b8", flexWrap: "wrap" }}>
-          <span><span style={{ color: "#38bdf8" }}>■</span> Outside Cutout (Tabs + Dogbones)</span>
-          <span><span style={{ color: "#f59e0b" }}>■</span> Stopped Dados / Rabbets</span>
-          <span><span style={{ color: "#fb7185" }}>●</span> 32mm Shelf Pins / Drills</span>
-          <span><span style={{ color: "#f472b6" }}>━</span> 90° V-Fold / Labels</span>
-          <span><span style={{ color: "#4ade80" }}>━</span> Kerf Bend Slits</span>
+        {/* Bottom Legend & Compact Cut-List Chips */}
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", fontSize: 10.5, color: "var(--hc-muted, #94a3b8)" }}>
+          <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+            <span><span style={{ color: "#38bdf8" }}>■</span> Cutout + Dogbones</span>
+            <span><span style={{ color: "#fbbf24" }}>■</span> Dados / Rabbets</span>
+            <span><span style={{ color: "#fb7185" }}>●</span> 32mm Pins / Drills</span>
+            <span><span style={{ color: "#f472b6" }}>━</span> 90° V-Fold / Labels</span>
+            <span><span style={{ color: "#4ade80" }}>━</span> Kerf Slits</span>
+          </div>
+          <div style={{ fontSize: 10, color: "#64748b" }}>
+            {viewMode === "sheet" ? "Scroll to zoom · Drag to pan · Hover panel for specs" : "Drag to orbit · Scroll to zoom · Use Explode slider to inspect joints"}
+          </div>
         </div>
       </div>
     </div>

@@ -25,6 +25,8 @@ export const InlayStudioPage: React.FC<InlayStudioPageProps> = ({
 }) => {
   const [cfg, setCfg] = useState<InlayConfig>(DEFAULT_INLAY_CONFIG);
   const [previewTab, setPreviewTab] = useState<"assembled" | "male">("assembled");
+  // Interactive dry-fit cutaway slider: 0 = fully seated, 1 = lifted above pocket to inspect taper
+  const [cutawayLift, setCutawayLift] = useState(0);
   const patch = (p: Partial<InlayConfig>) => setCfg((c) => ({ ...c, ...p }));
 
   const metrics = useMemo(() => computeVCarveInlayMetrics(cfg), [cfg]);
@@ -53,10 +55,18 @@ export const InlayStudioPage: React.FC<InlayStudioPageProps> = ({
     e.target.value = "";
   };
 
-  // Compute artwork SVG polylines for wood-contrast preview
+  // Compute artwork bounds & SVG paths
   const artPreview = useMemo(() => {
     const polys = artwork.map((s) => shapeToPolylineMm(s)).filter((p) => p.length >= 2);
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const s of artwork) {
+      if (s.kind === "text") {
+        minX = Math.min(minX, s.xMm - s.widthMm * 0.5);
+        maxX = Math.max(maxX, s.xMm + s.widthMm * 0.5);
+        minY = Math.min(minY, s.yMm - s.heightMm * 0.5);
+        maxY = Math.max(maxY, s.yMm + s.heightMm * 0.5);
+      }
+    }
     for (const poly of polys) {
       for (const [x, y] of poly) {
         if (x < minX) minX = x;
@@ -66,57 +76,87 @@ export const InlayStudioPage: React.FC<InlayStudioPageProps> = ({
       }
     }
     if (!Number.isFinite(minX)) {
-      minX = -50; maxX = 50; minY = -25; maxY = 25;
+      minX = -55; maxX = 55; minY = -22; maxY = 22;
     }
-    const pad = Math.max(18, (maxX - minX) * 0.22);
+    const artW = Math.max(24, maxX - minX);
+    const artH = Math.max(18, maxY - minY);
+    const padX = Math.max(24, artW * 0.28);
+    const padY = Math.max(20, artH * 0.48);
     return {
       polys,
-      minX: minX - pad,
-      minY: minY - pad,
-      w: Math.max(60, maxX - minX + pad * 2),
-      h: Math.max(40, maxY - minY + pad * 2),
+      artW: Number(artW.toFixed(1)),
+      artH: Number(artH.toFixed(1)),
+      boardMinX: minX - padX,
+      boardMinY: minY - padY,
+      boardW: artW + padX * 2,
+      boardH: artH + padY * 2,
+      minX: minX - padX - 10,
+      minY: minY - padY - 12,
+      w: artW + padX * 2 + 20,
+      h: artH + padY * 2 + 26,
       cx: (minX + maxX) * 0.5,
       cy: (minY + maxY) * 0.5,
     };
   }, [artwork]);
 
-  // Cross-Section Diagram scaling (for V-Carve Inlay cutaway!)
+  // Precision Engineering Cross-Section Diagram (640 x 215 viewBox — zero text overlap!)
   const crossSec = useMemo(() => {
-    const scale = 14; // px per mm
-    const topY = 58;
+    const cx = 320;
+    const topY = 92;
+    const maxD = Math.max(cfg.pocketDepthMm, cfg.plugStartDepthMm + cfg.plugFlatDepthMm, 5);
+    const scale = Math.min(14, 72 / maxD); // auto-fit cleanly even for deep 10mm inlays!
     const pocketD = cfg.pocketDepthMm * scale;
     const plugStartD = cfg.plugStartDepthMm * scale;
     const plugFlatD = cfg.plugFlatDepthMm * scale;
     const halfAngleRad = ((cfg.vBitAngleDeg * 0.5) * Math.PI) / 180;
-    const taperDx = pocketD * Math.tan(halfAngleRad);
-    const plugTaperDx = (plugStartD + plugFlatD) * Math.tan(halfAngleRad);
-    const baseTopHalf = 68;
-    const cx = 180;
-    // Female pocket trapezoid
+    const tanHalf = Math.tan(halfAngleRad);
+    const baseTopHalf = 92;
+
     const fLTop = cx - baseTopHalf;
     const fRTop = cx + baseTopHalf;
-    const fLBot = cx - Math.max(10, baseTopHalf - taperDx);
-    const fRBot = cx + Math.max(10, baseTopHalf - taperDx);
+    const fLBot = cx - Math.max(18, baseTopHalf - pocketD * tanHalf);
+    const fRBot = cx + Math.max(18, baseTopHalf - pocketD * tanHalf);
     const fBotY = topY + pocketD;
 
-    // Male plug seated inside pocket (wedges right at topY, extends down by plugStartD, sticks proud above by plugFlatD!)
-    const pTopY = topY - plugFlatD;
-    const pBotY = topY + plugStartD;
-    const pLTop = cx - (baseTopHalf + plugFlatD * Math.tan(halfAngleRad));
-    const pRTop = cx + (baseTopHalf + plugFlatD * Math.tan(halfAngleRad));
-    const pLBot = cx - Math.max(8, baseTopHalf - plugStartD * Math.tan(halfAngleRad));
-    const pRBot = cx + Math.max(8, baseTopHalf - plugStartD * Math.tan(halfAngleRad));
+    const liftPx = cutawayLift * 36;
+    const pTopY = topY - plugFlatD - liftPx;
+    const pBotY = topY + plugStartD - liftPx;
+    const pLTop = cx - (baseTopHalf + plugFlatD * tanHalf);
+    const pRTop = cx + (baseTopHalf + plugFlatD * tanHalf);
+    const pLBot = cx - Math.max(14, baseTopHalf - plugStartD * tanHalf);
+    const pRBot = cx + Math.max(14, baseTopHalf - plugStartD * tanHalf);
 
-    return { topY, fBotY, fLTop, fRTop, fLBot, fRBot, pTopY, pBotY, pLTop, pRTop, pLBot, pRBot, cx, plugTaperDx };
-  }, [cfg.pocketDepthMm, cfg.plugStartDepthMm, cfg.plugFlatDepthMm, cfg.vBitAngleDeg]);
+    // V-bit silhouette resting along left pocket wall
+    const bitTipX = fLBot;
+    const bitTipY = fBotY;
+    const bitH = 54;
+    const bitHalfW = bitH * tanHalf;
+
+    return {
+      cx, topY, fBotY, fLTop, fRTop, fLBot, fRBot,
+      pTopY, pBotY, pLTop, pRTop, pLBot, pRBot,
+      liftPx, bitTipX, bitTipY, bitH, bitHalfW,
+    };
+  }, [cfg.pocketDepthMm, cfg.plugStartDepthMm, cfg.plugFlatDepthMm, cfg.vBitAngleDeg, cutawayLift]);
+
+  const segBtn = (active: boolean): React.CSSProperties => ({
+    padding: "4px 11px",
+    borderRadius: 6,
+    border: "none",
+    fontSize: 11.5,
+    fontWeight: 700,
+    cursor: "pointer",
+    background: active ? "var(--hc-accent, #2563eb)" : "transparent",
+    color: active ? "#fff" : "var(--hc-muted, #94a3b8)",
+  });
 
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "340px 1fr", gap: 14, height: "100%", minHeight: 0 }}>
+    <div style={{ display: "grid", gridTemplateColumns: "345px 1fr", gap: 14, height: "100%", minHeight: 0 }}>
       {/* LEFT CONTROLS */}
       <div style={{ display: "flex", flexDirection: "column", gap: 10, overflowY: "auto", paddingRight: 4 }}>
         {/* Inlay Method */}
         <div style={UI.panel}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: "#93c5fd", letterSpacing: 0.6, marginBottom: 8 }}>
+          <div style={{ fontSize: 11, fontWeight: 700, color: "var(--hc-section-title, #93c5fd)", letterSpacing: 0.6, marginBottom: 8 }}>
             INLAY METHOD
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6 }}>
@@ -136,14 +176,14 @@ export const InlayStudioPage: React.FC<InlayStudioPageProps> = ({
                   style={{
                     padding: "7px 6px",
                     borderRadius: 7,
-                    border: active ? "1px solid #38bdf8" : "1px solid #30363d",
-                    background: active ? "rgba(37, 99, 235, 0.25)" : "#161b22",
-                    color: active ? "#fff" : "#cbd5e1",
+                    border: active ? "1px solid var(--hc-accent-secondary, #38bdf8)" : "1px solid var(--hc-border-strong, #30363d)",
+                    background: active ? "rgba(56, 189, 248, 0.14)" : "var(--hc-subpanel-bg, #11161f)",
+                    color: active ? "#fff" : "var(--hc-muted, #cbd5e1)",
                     cursor: "pointer",
                   }}
                 >
                   <div style={{ fontSize: 11.5, fontWeight: 700 }}>{title}</div>
-                  <div style={{ fontSize: 9.5, color: "#94a3b8", marginTop: 2 }}>{sub}</div>
+                  <div style={{ fontSize: 9.5, color: "var(--hc-muted, #94a3b8)", marginTop: 2 }}>{sub}</div>
                 </button>
               );
             })}
@@ -153,8 +193,8 @@ export const InlayStudioPage: React.FC<InlayStudioPageProps> = ({
         {/* Artwork Source */}
         <div style={UI.panel}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-            <span style={{ fontSize: 11, fontWeight: 700, color: "#93c5fd", letterSpacing: 0.6 }}>ARTWORK SOURCE</span>
-            <label style={{ fontSize: 10.5, color: "#38bdf8", cursor: "pointer", fontWeight: 600 }}>
+            <span style={{ fontSize: 11, fontWeight: 700, color: "var(--hc-section-title, #93c5fd)", letterSpacing: 0.6 }}>ARTWORK SOURCE</span>
+            <label style={{ fontSize: 10.5, color: "var(--hc-accent-secondary, #38bdf8)", cursor: "pointer", fontWeight: 700 }}>
               + Import SVG / DXF
               <input type="file" accept=".svg,.dxf" onChange={handleImportArtFile} style={{ display: "none" }} />
             </label>
@@ -177,9 +217,9 @@ export const InlayStudioPage: React.FC<InlayStudioPageProps> = ({
                     padding: "5px 6px",
                     borderRadius: 6,
                     fontSize: 11,
-                    fontWeight: 600,
-                    border: cfg.artSource === src ? "1px solid #38bdf8" : "1px solid #30363d",
-                    background: cfg.artSource === src ? "#1e3a8a" : "#161b22",
+                    fontWeight: 700,
+                    border: cfg.artSource === src ? "1px solid var(--hc-accent-secondary, #38bdf8)" : "1px solid var(--hc-border-strong, #30363d)",
+                    background: cfg.artSource === src ? "var(--hc-accent, #2563eb)" : "var(--hc-subpanel-bg, #11161f)",
                     color: "#f8fafc",
                     cursor: "pointer",
                   }}
@@ -242,12 +282,12 @@ export const InlayStudioPage: React.FC<InlayStudioPageProps> = ({
         {cfg.method === "vcarve" ? (
           <div style={UI.panel}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-              <span style={{ fontSize: 11, fontWeight: 700, color: "#93c5fd", letterSpacing: 0.6 }}>V-CARVE DEPTH CALCULATOR</span>
+              <span style={{ fontSize: 11, fontWeight: 700, color: "var(--hc-section-title, #93c5fd)", letterSpacing: 0.6 }}>V-CARVE DEPTH CALCULATOR</span>
               <div style={{ display: "flex", gap: 4 }}>
-                <button type="button" onClick={() => apply321Preset(4.5)} style={{ fontSize: 9.5, padding: "2px 6px", borderRadius: 4, border: "1px solid #30363d", background: "#161b22", color: "#38bdf8", cursor: "pointer" }}>
+                <button type="button" onClick={() => apply321Preset(4.5)} style={{ fontSize: 9.5, padding: "2px 6px", borderRadius: 4, border: "1px solid var(--hc-border-strong, #30363d)", background: "var(--hc-subpanel-bg, #161b22)", color: "#38bdf8", cursor: "pointer" }}>
                   3:2:1 (4.5mm)
                 </button>
-                <button type="button" onClick={() => apply321Preset(5.08)} style={{ fontSize: 9.5, padding: "2px 6px", borderRadius: 4, border: "1px solid #30363d", background: "#161b22", color: "#38bdf8", cursor: "pointer" }}>
+                <button type="button" onClick={() => apply321Preset(5.08)} style={{ fontSize: 9.5, padding: "2px 6px", borderRadius: 4, border: "1px solid var(--hc-border-strong, #30363d)", background: "var(--hc-subpanel-bg, #161b22)", color: "#38bdf8", cursor: "pointer" }}>
                   0.20&quot; Board
                 </button>
               </div>
@@ -282,14 +322,14 @@ export const InlayStudioPage: React.FC<InlayStudioPageProps> = ({
                 <input type="number" min={5} max={30} step={0.5} value={cfg.plugStockThickMm} onChange={(e) => patch({ plugStockThickMm: Number(e.target.value) || 12 })} style={UI.input} />
               </label>
             </div>
-            <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, color: "#cbd5e1", marginTop: 8 }}>
+            <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, color: "var(--hc-text, #cbd5e1)", marginTop: 8 }}>
               <input type="checkbox" checked={cfg.useClearingBit} onChange={(e) => patch({ useClearingBit: e.target.checked })} />
               Add 1/8&quot; Flat Endmill Clearing Pass (faster centers)
             </label>
 
             {/* Fit Troubleshooter */}
-            <div style={{ marginTop: 10, paddingTop: 8, borderTop: "1px solid #21262d" }}>
-              <div style={{ fontSize: 10, color: "#94a3b8", fontWeight: 700, marginBottom: 5 }}>TEST-FIT TROUBLESHOOTER</div>
+            <div style={{ marginTop: 10, paddingTop: 8, borderTop: "1px solid var(--hc-border, #21262d)" }}>
+              <div style={{ fontSize: 10, color: "var(--hc-muted, #94a3b8)", fontWeight: 700, marginBottom: 5 }}>TEST-FIT TROUBLESHOOTER</div>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
                 <button
                   type="button"
@@ -299,7 +339,7 @@ export const InlayStudioPage: React.FC<InlayStudioPageProps> = ({
                       plugFlatDepthMm: Number(Math.max(0.8, cfg.plugFlatDepthMm - 0.25).toFixed(2)),
                     })
                   }
-                  style={{ padding: "5px 6px", fontSize: 10.5, borderRadius: 6, border: "1px solid #30363d", background: "#161b22", color: "#fbbf24", cursor: "pointer" }}
+                  style={{ padding: "5px 6px", fontSize: 10.5, fontWeight: 600, borderRadius: 6, border: "1px solid var(--hc-border-strong, #30363d)", background: "var(--hc-subpanel-bg, #161b22)", color: "#fbbf24", cursor: "pointer" }}
                 >
                   Too Tight / Sits High
                 </button>
@@ -311,7 +351,7 @@ export const InlayStudioPage: React.FC<InlayStudioPageProps> = ({
                       plugFlatDepthMm: Number((cfg.plugFlatDepthMm + 0.25).toFixed(2)),
                     })
                   }
-                  style={{ padding: "5px 6px", fontSize: 10.5, borderRadius: 6, border: "1px solid #30363d", background: "#161b22", color: "#38bdf8", cursor: "pointer" }}
+                  style={{ padding: "5px 6px", fontSize: 10.5, fontWeight: 600, borderRadius: 6, border: "1px solid var(--hc-border-strong, #30363d)", background: "var(--hc-subpanel-bg, #161b22)", color: "#38bdf8", cursor: "pointer" }}
                 >
                   Too Loose / Sinks Deep
                 </button>
@@ -320,7 +360,7 @@ export const InlayStudioPage: React.FC<InlayStudioPageProps> = ({
           </div>
         ) : (
           <div style={UI.panel}>
-            <div style={{ fontSize: 11, fontWeight: 700, color: "#93c5fd", letterSpacing: 0.6, marginBottom: 8 }}>
+            <div style={{ fontSize: 11, fontWeight: 700, color: "var(--hc-section-title, #93c5fd)", letterSpacing: 0.6, marginBottom: 8 }}>
               STRAIGHT-BIT FIT &amp; CLEARANCE
             </div>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
@@ -345,7 +385,7 @@ export const InlayStudioPage: React.FC<InlayStudioPageProps> = ({
                 <input type="number" min={4} max={30} step={0.5} value={cfg.plugStockThickMm} onChange={(e) => patch({ plugStockThickMm: Number(e.target.value) || 12 })} style={UI.input} />
               </label>
             </div>
-            <div style={{ fontSize: 10.5, color: "#94a3b8", marginTop: 6 }}>
+            <div style={{ fontSize: 10.5, color: "var(--hc-muted, #94a3b8)", marginTop: 6 }}>
               Auto-rounds sharp corners to <strong style={{ color: "#38bdf8" }}>R ≥ {(cfg.straightBitDiamMm * 0.5 + 0.15).toFixed(2)} mm</strong> so plug drops directly into pocket.
             </div>
           </div>
@@ -353,7 +393,7 @@ export const InlayStudioPage: React.FC<InlayStudioPageProps> = ({
 
         {/* Wood Species Contrast */}
         <div style={UI.panel}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: "#93c5fd", letterSpacing: 0.6, marginBottom: 8 }}>
+          <div style={{ fontSize: 11, fontWeight: 700, color: "var(--hc-section-title, #93c5fd)", letterSpacing: 0.6, marginBottom: 8 }}>
             WOOD SPECIES PREVIEW
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
@@ -396,91 +436,120 @@ export const InlayStudioPage: React.FC<InlayStudioPageProps> = ({
       </div>
 
       {/* RIGHT VISUAL WORKBENCH */}
-      <div style={{ display: "grid", gridTemplateRows: cfg.method === "vcarve" ? "1.1fr 0.9fr" : "1fr", gap: 12, minHeight: 0 }}>
-        {/* TOP: Dual-Wood Artwork Preview */}
-        <div style={{ ...UI.panel, display: "flex", flexDirection: "column", minHeight: 0 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+      <div style={{ display: "grid", gridTemplateRows: cfg.method === "vcarve" ? "1.08fr 0.92fr" : "1fr", gap: 12, minHeight: 0 }}>
+        {/* TOP: Realistic Dual-Wood Artwork Preview */}
+        <div style={{ ...UI.panel, display: "flex", flexDirection: "column", minHeight: 0, gap: 8 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <div>
-              <div style={{ fontSize: 13, fontWeight: 700, color: "#f8fafc" }}>
+              <div style={{ fontSize: 13.5, fontWeight: 700, color: "var(--hc-text, #f8fafc)" }}>
                 {previewTab === "assembled"
-                  ? `Assembled Preview · ${plugWood.name} in ${baseWood.name}`
-                  : `Male Plug Cut Sheet (Horizontally Mirrored · Face Down)`}
+                  ? `Assembled Look · ${plugWood.name} inlaid in ${baseWood.name}`
+                  : `Male Plug Cut Sheet · Horizontally Mirrored (Cut Face-Up, Flip to Glue)`}
               </div>
-              <div style={{ fontSize: 11, color: "#94a3b8" }}>
+              <div style={{ fontSize: 11, color: "var(--hc-muted, #94a3b8)" }}>
+                Artwork: <strong style={{ color: "#f8fafc" }}>{artPreview.artW} × {artPreview.artH} mm</strong> ·{" "}
                 {cfg.method === "vcarve"
-                  ? `${cfg.vBitAngleDeg}° V-Bit · Pocket ${cfg.pocketDepthMm} mm · Glue Gap ${metrics.bottomGlueGapMm} mm · Proud ${metrics.proudSurfaceGapMm} mm`
-                  : `${cfg.straightBitDiamMm} mm Flat Bit · Depth ${cfg.straightDepthMm} mm · Radial Fit -${cfg.radialClearanceMm} mm`}
+                  ? `${cfg.vBitAngleDeg}° V-Bit · Pocket ${cfg.pocketDepthMm} mm · Glue Gap ${metrics.bottomGlueGapMm} mm`
+                  : `${cfg.straightBitDiamMm} mm Flat Bit · Depth ${cfg.straightDepthMm} mm · Fit -${cfg.radialClearanceMm} mm`}
               </div>
             </div>
-            <div style={{ display: "flex", background: "#0d1117", padding: 3, borderRadius: 7, border: "1px solid #30363d" }}>
-              <button
-                type="button"
-                onClick={() => setPreviewTab("assembled")}
-                style={{
-                  padding: "4px 10px", borderRadius: 5, border: "none", fontSize: 11, fontWeight: 600, cursor: "pointer",
-                  background: previewTab === "assembled" ? "#2563eb" : "transparent",
-                  color: previewTab === "assembled" ? "#fff" : "#94a3b8",
-                }}
-              >
+            <div style={{ display: "flex", background: "var(--hc-bg, #0d1117)", padding: 3, borderRadius: 8, border: "1px solid var(--hc-border-strong, #30363d)" }}>
+              <button type="button" onClick={() => setPreviewTab("assembled")} style={segBtn(previewTab === "assembled")}>
                 Assembled Look
               </button>
-              <button
-                type="button"
-                onClick={() => setPreviewTab("male")}
-                style={{
-                  padding: "4px 10px", borderRadius: 5, border: "none", fontSize: 11, fontWeight: 600, cursor: "pointer",
-                  background: previewTab === "male" ? "#2563eb" : "transparent",
-                  color: previewTab === "male" ? "#fff" : "#94a3b8",
-                }}
-              >
+              <button type="button" onClick={() => setPreviewTab("male")} style={segBtn(previewTab === "male")}>
                 Mirrored Male Plug
               </button>
             </div>
           </div>
 
-          <div style={{ flex: 1, minHeight: 180, background: "#0b0f17", borderRadius: 8, border: "1px solid #1e293b", display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
+          <div style={{ flex: 1, minHeight: 190, background: "#0c1018", borderRadius: 10, border: "1px solid var(--hc-border-strong, #1e293b)", display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden", position: "relative" }}>
             <svg
               viewBox={`${artPreview.minX} ${artPreview.minY} ${artPreview.w} ${artPreview.h}`}
               style={{ width: "100%", height: "100%" }}
               preserveAspectRatio="xMidYMid meet"
             >
-              {/* Wood Board Background */}
-              <rect
-                x={artPreview.minX + 4}
-                y={artPreview.minY + 4}
-                width={artPreview.w - 8}
-                height={artPreview.h - 8}
-                rx={4}
-                fill={previewTab === "assembled" ? baseWood.fillHex : plugWood.fillHex}
-                stroke={previewTab === "assembled" ? baseWood.grainHex : "#38bdf8"}
-                strokeWidth={1.2}
-                strokeDasharray={previewTab === "male" ? "4 2" : undefined}
-              />
-              {/* Subtle Wood Grain Lines */}
-              {Array.from({ length: 10 }, (_, i) => {
-                const gy = artPreview.minY + 8 + ((artPreview.h - 16) * i) / 9;
-                return (
-                  <line
-                    key={i}
-                    x1={artPreview.minX + 6}
-                    y1={gy}
-                    x2={artPreview.minX + artPreview.w - 6}
-                    y2={gy}
-                    stroke={previewTab === "assembled" ? baseWood.grainHex : plugWood.grainHex}
-                    strokeWidth={0.7}
-                    opacity={0.45}
-                  />
-                );
-              })}
+              <defs>
+                {/* Organic Wood-Grain Pattern for Base Board */}
+                <pattern id="inlayBaseWood" width="120" height="22" patternUnits="userSpaceOnUse">
+                  <rect width="120" height="22" fill={baseWood.fillHex} />
+                  <path d="M0 5 Q30 2 60 5 T120 5" stroke={baseWood.grainHex} strokeWidth="1.4" fill="none" opacity="0.55" />
+                  <path d="M0 12 Q35 15 70 12 T120 12" stroke={baseWood.grainHex} strokeWidth="1.1" fill="none" opacity="0.45" />
+                  <path d="M0 18 Q25 16 55 19 T120 18" stroke="#ffffff" strokeWidth="0.6" fill="none" opacity="0.08" />
+                </pattern>
+                {/* Organic Wood-Grain Pattern for Inlay Plug */}
+                <pattern id="inlayPlugWood" width="110" height="18" patternUnits="userSpaceOnUse">
+                  <rect width="110" height="18" fill={plugWood.fillHex} />
+                  <path d="M0 4 Q28 6 55 4 T110 4" stroke={plugWood.grainHex} strokeWidth="1.2" fill="none" opacity="0.5" />
+                  <path d="M0 11 Q32 9 65 12 T110 11" stroke={plugWood.grainHex} strokeWidth="1.0" fill="none" opacity="0.4" />
+                  <path d="M0 15 Q20 14 55 16 T110 15" stroke="#ffffff" strokeWidth="0.5" fill="none" opacity="0.1" />
+                </pattern>
+                <filter id="inlayShadow" x="-10%" y="-10%" width="120%" height="120%">
+                  <feDropShadow dx="0" dy="0.8" stdDeviation="0.9" floodColor="#000000" floodOpacity="0.55" />
+                </filter>
+              </defs>
 
-              {/* Artwork Polylines + Crisp Text Preview (flip Y for SVG, flip X when viewing Male Plug!) */}
+              {/* Soft Board Drop Shadow */}
+              <rect
+                x={artPreview.boardMinX + 2}
+                y={artPreview.boardMinY + 2.5}
+                width={artPreview.boardW}
+                height={artPreview.boardH}
+                rx={5}
+                fill="rgba(0,0,0,0.48)"
+              />
+
+              {/* Wood Slab */}
+              <rect
+                x={artPreview.boardMinX}
+                y={artPreview.boardMinY}
+                width={artPreview.boardW}
+                height={artPreview.boardH}
+                rx={4}
+                fill={previewTab === "assembled" ? "url(#inlayBaseWood)" : "url(#inlayPlugWood)"}
+                stroke={previewTab === "assembled" ? baseWood.grainHex : "#38bdf8"}
+                strokeWidth={1.3}
+              />
+
+              {/* For Male Plug View: show Waste Clearing Zone, Cutout Frame & Holding Tabs! */}
+              {previewTab === "male" && (
+                <g>
+                  <rect
+                    x={artPreview.boardMinX + 6}
+                    y={artPreview.boardMinY + 6}
+                    width={artPreview.boardW - 12}
+                    height={artPreview.boardH - 12}
+                    rx={3}
+                    fill="rgba(15, 23, 42, 0.42)"
+                    stroke="#38bdf8"
+                    strokeDasharray="4 2.5"
+                    strokeWidth={1.1}
+                  />
+                  {/* 4 Holding Tabs on Outer Cutout Frame */}
+                  <rect x={artPreview.cx - 5} y={artPreview.boardMinY + 4.5} width={10} height={3} rx={1} fill="#f59e0b" />
+                  <rect x={artPreview.cx - 5} y={artPreview.boardMinY + artPreview.boardH - 7.5} width={10} height={3} rx={1} fill="#f59e0b" />
+                  <rect x={artPreview.boardMinX + 4.5} y={artPreview.cy - 5} width={3} height={10} rx={1} fill="#f59e0b" />
+                  <rect x={artPreview.boardMinX + artPreview.boardW - 7.5} y={artPreview.cy - 5} width={3} height={10} rx={1} fill="#f59e0b" />
+                </g>
+              )}
+
+              {/* For Bowtie Assembled Look: show realistic slab crack stabilized by the key! */}
+              {previewTab === "assembled" && cfg.method === "bowtie" && (
+                <path
+                  d={`M ${artPreview.cx - 2} ${artPreview.boardMinY} L ${artPreview.cx + 3} ${artPreview.cy - 18} L ${artPreview.cx - 1} ${artPreview.cy} L ${artPreview.cx + 2} ${artPreview.cy + 16} L ${artPreview.cx - 3} ${artPreview.boardMinY + artPreview.boardH}`}
+                  fill="none"
+                  stroke="#120a05"
+                  strokeWidth={2.2}
+                  strokeLinecap="round"
+                  opacity={0.85}
+                />
+              )}
+
+              {/* Artwork (Crisp Serif Carved Text OR Vector Polylines) */}
               {artwork.some((a) => a.kind === "text") ? (
                 <g
-                  transform={
-                    previewTab === "male"
-                      ? `translate(${artPreview.cx * 2}, 0) scale(-1, 1)`
-                      : undefined
-                  }
+                  filter="url(#inlayShadow)"
+                  transform={previewTab === "male" ? `translate(${artPreview.cx * 2}, 0) scale(-1, 1)` : undefined}
                 >
                   {artwork.map((a) =>
                     a.kind === "text" ? (
@@ -488,13 +557,13 @@ export const InlayStudioPage: React.FC<InlayStudioPageProps> = ({
                         key={a.id}
                         x={a.xMm}
                         y={-a.yMm}
-                        fill={previewTab === "assembled" ? plugWood.fillHex : "rgba(56,189,248,0.28)"}
-                        stroke={previewTab === "assembled" ? plugWood.grainHex : "#38bdf8"}
-                        strokeWidth={0.8}
-                        fontSize={Math.max(10, a.heightMm * 0.92)}
+                        fill="url(#inlayPlugWood)"
+                        stroke={previewTab === "assembled" ? baseWood.grainHex : "#fbbf24"}
+                        strokeWidth={previewTab === "assembled" ? 0.7 : 0.9}
+                        fontSize={Math.max(12, a.heightMm * 0.95)}
                         fontWeight={900}
                         fontFamily="Georgia, 'Times New Roman', serif"
-                        letterSpacing="1.5"
+                        letterSpacing="1.8"
                         textAnchor="middle"
                         dominantBaseline="central"
                       >
@@ -505,6 +574,7 @@ export const InlayStudioPage: React.FC<InlayStudioPageProps> = ({
                 </g>
               ) : (
                 <g
+                  filter="url(#inlayShadow)"
                   transform={
                     previewTab === "male"
                       ? `translate(${artPreview.cx * 2}, ${artPreview.cy * 2}) scale(-1, -1)`
@@ -520,8 +590,8 @@ export const InlayStudioPage: React.FC<InlayStudioPageProps> = ({
                       <path
                         key={idx}
                         d={d}
-                        fill={isClosed ? (previewTab === "assembled" ? plugWood.fillHex : "rgba(56,189,248,0.22)") : "none"}
-                        stroke={previewTab === "assembled" ? plugWood.fillHex : "#38bdf8"}
+                        fill={isClosed ? "url(#inlayPlugWood)" : "none"}
+                        stroke={previewTab === "assembled" ? baseWood.grainHex : "#fbbf24"}
                         strokeWidth={isClosed ? 0.9 : 2.2}
                         strokeLinecap="round"
                         strokeLinejoin="round"
@@ -530,75 +600,181 @@ export const InlayStudioPage: React.FC<InlayStudioPageProps> = ({
                   })}
                 </g>
               )}
+
+              {/* Clean Dimension Footer Below Board */}
+              <text
+                x={artPreview.cx}
+                y={artPreview.boardMinY + artPreview.boardH + 10}
+                fill="#94a3b8"
+                fontSize={Math.max(4.5, artPreview.w * 0.025)}
+                fontWeight={600}
+                textAnchor="middle"
+              >
+                {previewTab === "male"
+                  ? `Mirrored Plug Blank · Cyan = Outer Cutout · Orange = Holding Tabs`
+                  : `Artwork Span: ${artPreview.artW} × ${artPreview.artH} mm`}
+              </text>
             </svg>
           </div>
         </div>
 
-        {/* BOTTOM: Live Interactive V-Carve Cross-Section Diagram */}
+        {/* BOTTOM: Precision Engineering V-Carve Cross-Section Cutaway (Zero Text Overlap!) */}
         {cfg.method === "vcarve" && (
-          <div style={{ ...UI.panel, display: "flex", flexDirection: "column", minHeight: 0 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-              <span style={{ fontSize: 12, fontWeight: 700, color: "#f8fafc" }}>
-                Live V-Carve Cross-Section Geometry (Tapered Wedge Fit)
+          <div style={{ ...UI.panel, display: "flex", flexDirection: "column", minHeight: 0, gap: 6 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              <span style={{ fontSize: 12.5, fontWeight: 700, color: "var(--hc-text, #f8fafc)" }}>
+                Engineering Cross-Section · {cfg.vBitAngleDeg}° V-Bit Tapered Wedge
               </span>
-              <span style={{ fontSize: 11, color: metrics.bottomGlueGapMm >= 0.5 ? "#4ade80" : "#f87171", fontWeight: 700 }}>
-                Glue Gap: {metrics.bottomGlueGapMm} mm · Flat-Tip Comp: +{metrics.tipFlatCompMm} mm
-              </span>
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 10.5, color: "var(--hc-muted, #94a3b8)" }}>
+                  <span>Dry-Fit Lift:</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.02}
+                    value={cutawayLift}
+                    onChange={(e) => setCutawayLift(Number(e.target.value))}
+                    style={{ width: 80, accentColor: "#38bdf8" }}
+                  />
+                </label>
+                <span
+                  style={{
+                    fontSize: 11,
+                    padding: "2px 8px",
+                    borderRadius: 999,
+                    background: metrics.bottomGlueGapMm >= 0.5 ? "rgba(34,197,94,0.16)" : "rgba(239,68,68,0.18)",
+                    color: metrics.bottomGlueGapMm >= 0.5 ? "#4ade80" : "#f87171",
+                    fontWeight: 700,
+                  }}
+                >
+                  Glue Gap: {metrics.bottomGlueGapMm} mm · Tip Comp: +{metrics.tipFlatCompMm} mm
+                </span>
+              </div>
             </div>
 
             {metrics.warnings.length > 0 && (
-              <div style={{ background: "rgba(239, 68, 68, 0.14)", border: "1px solid #ef4444", borderRadius: 6, padding: "5px 8px", marginBottom: 6, fontSize: 10.5, color: "#fecaca" }}>
+              <div style={{ background: "rgba(239, 68, 68, 0.14)", border: "1px solid #ef4444", borderRadius: 6, padding: "5px 9px", fontSize: 10.5, color: "#fecaca" }}>
                 {metrics.warnings.map((w, i) => (
                   <div key={i}>⚠ {w}</div>
                 ))}
               </div>
             )}
 
-            <div style={{ flex: 1, minHeight: 150, background: "#0b0f17", borderRadius: 8, border: "1px solid #1e293b", display: "flex", alignItems: "center", justifyContent: "center" }}>
-              <svg viewBox="0 0 360 175" style={{ width: "100%", height: "100%", maxHeight: 220 }}>
-                {/* Female Base Board Slab */}
-                <path
-                  d={`M 25 ${crossSec.topY} H ${crossSec.fLTop} L ${crossSec.fLBot} ${crossSec.fBotY} H ${crossSec.fRBot} L ${crossSec.fRTop} ${crossSec.topY} H 335 V 158 H 25 Z`}
-                  fill={baseWood.fillHex}
-                  stroke="#94a3b8"
-                  strokeWidth={1.2}
-                />
-                {/* Bottom Glue Gap Highlight */}
-                {metrics.bottomGlueGapMm > 0 && (
-                  <polygon
-                    points={`${crossSec.pLBot},${crossSec.pBotY} ${crossSec.pRBot},${crossSec.pBotY} ${crossSec.fRBot},${crossSec.fBotY} ${crossSec.fLBot},${crossSec.fBotY}`}
-                    fill="rgba(56, 189, 248, 0.35)"
-                    stroke="#38bdf8"
-                    strokeDasharray="3 2"
-                    strokeWidth={1}
-                  />
-                )}
-                {/* Male Plug Backing Plate + Wedged Plug */}
-                <path
-                  d={`M 55 ${Math.max(10, crossSec.pTopY - 18)} H 305 V ${crossSec.pTopY} H ${crossSec.pRTop} L ${crossSec.pRBot} ${crossSec.pBotY} H ${crossSec.pLBot} L ${crossSec.pLTop} ${crossSec.pTopY} H 55 Z`}
-                  fill={plugWood.fillHex}
-                  fillOpacity={0.9}
-                  stroke="#fbbf24"
-                  strokeWidth={1.4}
-                />
-                {/* Flush-Trim Plane Line */}
-                <line x1={20} y1={crossSec.topY} x2={340} y2={crossSec.topY} stroke="#4ade80" strokeWidth={1.1} strokeDasharray="5 3" />
-                <text x={338} y={crossSec.topY - 4} fill="#4ade80" fontSize={8.5} textAnchor="end">
-                  Flush Trim Surface (Z=0)
+            <div style={{ flex: 1, minHeight: 165, background: "#0c1018", borderRadius: 10, border: "1px solid var(--hc-border-strong, #1e293b)", display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
+              <svg viewBox="0 0 640 215" style={{ width: "100%", height: "100%", maxHeight: 230 }}>
+                {/* Subtle Engineering Grid Background */}
+                <defs>
+                  <pattern id="cutawayGrid" width="20" height="20" patternUnits="userSpaceOnUse">
+                    <path d="M20 0 L0 0 0 20" fill="none" stroke="#1e293b" strokeWidth="0.6" />
+                  </pattern>
+                </defs>
+                <rect width="640" height="215" fill="url(#cutawayGrid)" />
+
+                {/* Flush-Trim Reference Plane (Z = 0) */}
+                <line x1="16" y1={crossSec.topY} x2="624" y2={crossSec.topY} stroke="#22c55e" strokeWidth="1.2" strokeDasharray="6 4" />
+                <text x="20" y={crossSec.topY - 6} fill="#4ade80" fontSize="10" fontWeight="700">
+                  Z = 0 · Flush Trim Surface
                 </text>
 
-                {/* Dimension Callouts */}
-                <text x={180} y={Math.max(20, crossSec.pTopY - 6)} fill="#1e293b" fontSize={9} fontWeight={700} textAnchor="middle">
+                {/* Female Base Board Slab (centered at x=320, width 290) */}
+                <path
+                  d={`M 175 ${crossSec.topY} H ${crossSec.fLTop} L ${crossSec.fLBot} ${crossSec.fBotY} H ${crossSec.fRBot} L ${crossSec.fRTop} ${crossSec.topY} H 465 V 192 H 175 Z`}
+                  fill={baseWood.fillHex}
+                  stroke="#94a3b8"
+                  strokeWidth="1.4"
+                />
+
+                {/* Bottom Glue Gap Highlight Zone (when seated) */}
+                {metrics.bottomGlueGapMm > 0 && cutawayLift < 0.15 && (
+                  <polygon
+                    points={`${crossSec.pLBot},${crossSec.pBotY} ${crossSec.pRBot},${crossSec.pBotY} ${crossSec.fRBot},${crossSec.fBotY} ${crossSec.fLBot},${crossSec.fBotY}`}
+                    fill="rgba(56, 189, 248, 0.36)"
+                    stroke="#38bdf8"
+                    strokeDasharray="4 2"
+                    strokeWidth="1.2"
+                  />
+                )}
+
+                {/* Semi-transparent V-Bit Tool Silhouette on Left Taper */}
+                <g opacity="0.32">
+                  <polygon
+                    points={`${crossSec.bitTipX},${crossSec.bitTipY} ${crossSec.bitTipX - crossSec.bitHalfW},${crossSec.bitTipY - crossSec.bitH} ${crossSec.bitTipX + crossSec.bitHalfW},${crossSec.bitTipY - crossSec.bitH}`}
+                    fill="#94a3b8"
+                    stroke="#e2e8f0"
+                    strokeWidth="1"
+                  />
+                  <rect x={crossSec.bitTipX - 6} y={crossSec.bitTipY - crossSec.bitH - 18} width="12" height="18" fill="#64748b" />
+                </g>
+
+                {/* Male Plug Backing Plate + Tapered Wedge */}
+                <path
+                  d={`M 192 ${Math.max(12, crossSec.pTopY - 22)} H 448 V ${crossSec.pTopY} H ${crossSec.pRTop} L ${crossSec.pRBot} ${crossSec.pBotY} H ${crossSec.pLBot} L ${crossSec.pLTop} ${crossSec.pTopY} H 192 Z`}
+                  fill={plugWood.fillHex}
+                  fillOpacity="0.93"
+                  stroke="#f59e0b"
+                  strokeWidth="1.6"
+                />
+                <text
+                  x={crossSec.cx}
+                  y={Math.max(25, crossSec.pTopY - 7)}
+                  fill="#1e293b"
+                  fontSize="10.5"
+                  fontWeight="800"
+                  textAnchor="middle"
+                >
                   MALE PLUG ({plugWood.name}) · Backing Plate
                 </text>
-                <text x={180} y={(crossSec.pBotY + crossSec.fBotY) * 0.5 + 3} fill="#e0f2fe" fontSize={8.5} fontWeight={700} textAnchor="middle">
-                  Glue Gap: {metrics.bottomGlueGapMm} mm
+
+                {/* Base Wood Label cleanly at bottom of slab */}
+                <text x={crossSec.cx} y={182} fill="#e2e8f0" fontSize="10" fontWeight="600" textAnchor="middle">
+                  BASE BOARD ({baseWood.name})
                 </text>
-                <text x={32} y={crossSec.fBotY + 18} fill="#e2e8f0" fontSize={8.5}>
-                  Base ({baseWood.name}) · Pocket {cfg.pocketDepthMm} mm
+
+                {/* Bottom Glue Gap Center Callout */}
+                {metrics.bottomGlueGapMm > 0 && (
+                  <text
+                    x={crossSec.cx}
+                    y={Math.min(168, (crossSec.pBotY + crossSec.fBotY) * 0.5 + 3.5)}
+                    fill={metrics.bottomGlueGapMm >= 0.5 ? "#e0f2fe" : "#fecaca"}
+                    fontSize="10"
+                    fontWeight="800"
+                    textAnchor="middle"
+                  >
+                    Glue Gap: {metrics.bottomGlueGapMm} mm
+                  </text>
+                )}
+
+                {/* LEFT ENGINEERING DIMENSION: Female Pocket Depth */}
+                <g stroke="#38bdf8" strokeWidth="1.2">
+                  <line x1="156" y1={crossSec.topY} x2="156" y2={crossSec.fBotY} />
+                  <line x1="150" y1={crossSec.topY} x2="174" y2={crossSec.topY} />
+                  <line x1="150" y1={crossSec.fBotY} x2={crossSec.fLBot} y2={crossSec.fBotY} strokeDasharray="3 3" opacity="0.6" />
+                  <line x1="150" y1={crossSec.fBotY} x2="162" y2={crossSec.fBotY} />
+                </g>
+                <text x="146" y={(crossSec.topY + crossSec.fBotY) * 0.5 + 3} fill="#7dd3fc" fontSize="10.5" fontWeight="700" textAnchor="end">
+                  Pocket: {cfg.pocketDepthMm} mm
                 </text>
-                <text x={335} y={crossSec.pTopY + 10} fill="#fde68a" fontSize={8.5} textAnchor="end">
-                  Proud: {cfg.plugFlatDepthMm} mm
+
+                {/* RIGHT ENGINEERING DIMENSION 1: Proud / Plug Flat Depth */}
+                <g stroke="#fbbf24" strokeWidth="1.2">
+                  <line x1="486" y1={crossSec.pTopY} x2="486" y2={crossSec.topY - crossSec.liftPx} />
+                  <line x1="450" y1={crossSec.pTopY} x2="492" y2={crossSec.pTopY} strokeDasharray="3 3" opacity="0.6" />
+                  <line x1="480" y1={crossSec.pTopY} x2="492" y2={crossSec.pTopY} />
+                  <line x1="480" y1={crossSec.topY - crossSec.liftPx} x2="492" y2={crossSec.topY - crossSec.liftPx} />
+                </g>
+                <text x="500" y={(crossSec.pTopY + (crossSec.topY - crossSec.liftPx)) * 0.5 + 3} fill="#fde68a" fontSize="10.5" fontWeight="700" textAnchor="start">
+                  Proud (Flat): {cfg.plugFlatDepthMm} mm
+                </text>
+
+                {/* RIGHT ENGINEERING DIMENSION 2: Plug Start Depth */}
+                <g stroke="#4ade80" strokeWidth="1.2">
+                  <line x1="486" y1={crossSec.topY - crossSec.liftPx} x2="486" y2={crossSec.pBotY} />
+                  <line x1={crossSec.pRBot} y1={crossSec.pBotY} x2="492" y2={crossSec.pBotY} strokeDasharray="3 3" opacity="0.6" />
+                  <line x1="480" y1={crossSec.pBotY} x2="492" y2={crossSec.pBotY} />
+                </g>
+                <text x="500" y={((crossSec.topY - crossSec.liftPx) + crossSec.pBotY) * 0.5 + 4} fill="#86efac" fontSize="10.5" fontWeight="700" textAnchor="start">
+                  Plug Start: {cfg.plugStartDepthMm} mm
                 </text>
               </svg>
             </div>

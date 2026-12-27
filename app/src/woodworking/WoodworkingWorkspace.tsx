@@ -16,9 +16,9 @@ interface WoodworkingWorkspaceProps {
 }
 
 const SUBTABS: Array<{ id: WoodworkingSubTab; title: string; subtitle: string; icon: string }> = [
-  { id: "plywood", title: "Plywood & Flat-Pack", subtitle: "Boxes, Cabinets, Dogbones, Kerf Bends & Nesting", icon: "▤" },
-  { id: "inlay", title: "Inlay Studio", subtitle: "V-Carve Tapered Inlays, Straight Inlays & Bowties", icon: "❖" },
-  { id: "wizards", title: "Woodworking Wizards", subtitle: "Spoilboard, Boards, Keyholes, Fluted Panels & Joinery", icon: "✦" },
+  { id: "plywood", title: "Plywood & Flat-Pack", subtitle: "3D Interactive Assembly, Dogbones, Kerf Bends & Nesting", icon: "▤" },
+  { id: "inlay", title: "Inlay Studio", subtitle: "V-Carve Tapered Inlays, Dry-Fit Cutaway & Bowties", icon: "❖" },
+  { id: "wizards", title: "Woodworking Wizards", subtitle: "Spoilboard, Cutting Boards, Safe Keyholes & Fluted Panels", icon: "✦" },
 ];
 
 export const WoodworkingWorkspace: React.FC<WoodworkingWorkspaceProps> = ({
@@ -32,8 +32,20 @@ export const WoodworkingWorkspace: React.FC<WoodworkingWorkspaceProps> = ({
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", padding: "10px 14px", gap: 10, overflow: "hidden", boxSizing: "border-box" }}>
-      {/* Sub-Navigation Bar */}
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap", background: "var(--hc-panel-bg, #161b22)", border: "1px solid var(--hc-border-strong, #30363d)", borderRadius: 10, padding: "6px 10px" }}>
+      {/* Theme-Harmonized Sub-Navigation Bar */}
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 10,
+          flexWrap: "wrap",
+          background: "var(--hc-panel-bg, #161b22)",
+          border: "1px solid var(--hc-border-strong, #30363d)",
+          borderRadius: 10,
+          padding: "6px 10px",
+        }}
+      >
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
           {SUBTABS.map((t) => {
             const active = subTab === t.id;
@@ -48,24 +60,28 @@ export const WoodworkingWorkspace: React.FC<WoodworkingWorkspaceProps> = ({
                   gap: 8,
                   padding: "6px 12px",
                   borderRadius: 8,
-                  border: active ? "1px solid #38bdf8" : "1px solid transparent",
-                  background: active ? "rgba(37, 99, 235, 0.25)" : "transparent",
-                  color: active ? "#f8fafc" : "#94a3b8",
+                  border: active ? "1px solid var(--hc-accent-secondary, #38bdf8)" : "1px solid transparent",
+                  background: active ? "rgba(56, 189, 248, 0.14)" : "transparent",
+                  color: active ? "var(--hc-text, #f8fafc)" : "var(--hc-muted, #94a3b8)",
                   cursor: "pointer",
                   textAlign: "left",
                 }}
               >
-                <span style={{ fontSize: 15, color: active ? "#38bdf8" : "#64748b" }}>{t.icon}</span>
+                <span style={{ fontSize: 15, color: active ? "var(--hc-accent-secondary, #38bdf8)" : "var(--hc-muted, #64748b)" }}>
+                  {t.icon}
+                </span>
                 <div>
                   <div style={{ fontSize: 12, fontWeight: 700, lineHeight: 1.15 }}>{t.title}</div>
-                  <div style={{ fontSize: 10, color: active ? "#bae6fd" : "#64748b" }}>{t.subtitle}</div>
+                  <div style={{ fontSize: 10, color: active ? "var(--hc-section-title, #bae6fd)" : "var(--hc-muted, #64748b)" }}>
+                    {t.subtitle}
+                  </div>
                 </div>
               </button>
             );
           })}
         </div>
-        <div style={{ fontSize: 11, color: "#94a3b8" }}>
-          Active Stock: <strong style={{ color: "#f8fafc" }}>{job.widthMm}×{job.depthMm}×{job.thicknessMm} mm</strong>
+        <div style={{ fontSize: 11, color: "var(--hc-muted, #94a3b8)" }}>
+          Active Stock: <strong style={{ color: "var(--hc-text, #f8fafc)" }}>{job.widthMm}×{job.depthMm}×{job.thicknessMm} mm</strong>
         </div>
       </div>
 

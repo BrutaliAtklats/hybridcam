@@ -228,6 +228,9 @@ export function mirrorShapeHorizontal(shape: VectorShape, idSuffix: string): Vec
     const poly = shapeToPolylineMm(shape);
     if (poly.length >= 2) {
       copy.kind = "polyline";
+      copy.xMm = 0;
+      copy.yMm = 0;
+      copy.rotationDeg = 0;
       copy.points = poly.map(([px, py]) => [round2(-px), round2(py)]);
     }
   }
@@ -432,8 +435,8 @@ export function buildInlaySendPayload(
         name: `Bowtie Plug #${i + 1}`,
         kind: "polyline",
         visible: true,
-        xMm: cx,
-        yMm: cy,
+        xMm: 0,
+        yMm: 0,
         widthMm: cfg.bowtieLengthMm,
         heightMm: cfg.bowtieEndWidthMm,
         rotationDeg: 0,

@@ -1,0 +1,39 @@
+name: Bug Report
+description: Report a bug in CAD, Woodworking, Toolpaths, Simulation, or GRBL CNC Control
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected Area
+      options:
+        - Design (2D Sketch / 3D Solid CAD)
+        - Woodworking (Plywood / Inlay / Wizards)
+        - 3D Relief & Sculpting
+        - Toolpaths & Post-Processor
+        - 3D Dexel Simulation
+        - Run CNC (USB / GRBL Control)
+        - App Launch / Windows 7 32-bit
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating System & Build
+      placeholder: "e.g., Windows 11 64-bit / Windows 7 32-bit, v0.2.0"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: "1. Open Woodworking -> ...\n2. Click ...\n3. Observe ..."
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs Actual Behavior
+      placeholder: "Describe what you expected and what happened instead (screenshots help a lot!)."
+    validations:
+      required: true

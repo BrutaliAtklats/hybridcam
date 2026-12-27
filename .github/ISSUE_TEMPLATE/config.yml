@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Community Discussions & Project Showcase
+    url: https://github.com/BrutaliAtklats/hybridcam/discussions
+    about: Ask questions, share CNC projects, or discuss woodworking & CAM ideas
+  - name: HybridCAM Website & Downloads
+    url: https://brutaliatklats.github.io/hybridcam/
+    about: Download the latest portable Windows 64-bit & 32-bit builds

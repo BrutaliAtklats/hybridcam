@@ -1,0 +1,28 @@
+name: Feature Request
+description: Suggest a new woodworking generator, CAD tool, machining strategy, or CNC post-processor
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: category
+    attributes:
+      label: Category
+      options:
+        - Woodworking Builder / Joinery / Inlay
+        - 2D Sketch / 3D Parametric CAD
+        - CAM Toolpath Strategy
+        - Post-Processor / CNC Controller
+        - UI / Workflow Improvement
+    validations:
+      required: true
+  - type: textarea
+    id: usecase
+    attributes:
+      label: What do you want to make in the shop?
+      placeholder: "Describe the project or workflow this feature would unlock..."
+    validations:
+      required: true
+  - type: input
+    id: machine
+    attributes:
+      label: Your CNC Machine / Controller (optional)
+      placeholder: "e.g., Shapeoko 4, Onefinity, 3018 Pro, PrintNC, GRBL / FluidNC / Mach3"

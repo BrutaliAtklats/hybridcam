@@ -7,12 +7,13 @@
 **Offline-first 2.5D/3D CNC CAD/CAM & Woodworking Desktop App — No Cloud, No Subscription, No Lag.**
 
 [![Latest Release](https://img.shields.io/github/v/release/BrutaliAtklats/hybridcam?style=for-the-badge&color=0284c7)](https://github.com/BrutaliAtklats/hybridcam/releases/latest)
+[![CI Build & Tests](https://img.shields.io/github/actions/workflow/status/BrutaliAtklats/hybridcam/ci.yml?branch=main&style=for-the-badge&label=CI%20Build)](https://github.com/BrutaliAtklats/hybridcam/actions)
 [![Downloads](https://img.shields.io/github/downloads/BrutaliAtklats/hybridcam/total?style=for-the-badge&color=16a34a)](https://github.com/BrutaliAtklats/hybridcam/releases/latest)
 [![Platform](https://img.shields.io/badge/Windows-64--bit%20%26%2032--bit%20(Win7%2B)-f59e0b?style=for-the-badge)](https://github.com/BrutaliAtklats/hybridcam/releases/latest)
 [![Built With](https://img.shields.io/badge/Rust%20%2B%20Tauri%20%2B%20Three.js-1e293b?style=for-the-badge)](https://github.com/BrutaliAtklats/hybridcam)
 [![License](https://img.shields.io/badge/Personal%20%26%20Hobbyist-Free-22c55e?style=for-the-badge)](LICENSE)
 
-[**Download for Windows (Free for Hobbyists)**](https://github.com/BrutaliAtklats/hybridcam/releases/latest) · [**Project Website**](https://brutaliatklats.github.io/hybridcam/) · [**User Guide**](docs/USER_GUIDE.md) · [**Report a Bug / Request a Feature**](https://github.com/BrutaliAtklats/hybridcam/issues)
+[**Download for Windows (Free for Hobbyists)**](https://github.com/BrutaliAtklats/hybridcam/releases/latest) · [**Project Website**](https://brutaliatklats.github.io/hybridcam/) · [**User Guide**](docs/USER_GUIDE.md) · [**Discussions**](https://github.com/BrutaliAtklats/hybridcam/discussions) · [**Issues**](https://github.com/BrutaliAtklats/hybridcam/issues)
 
 </div>
 

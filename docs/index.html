@@ -4,6 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>HybridCAM — Offline Parametric CAD, Woodworking Suite, 3D Relief &amp; GRBL CNC</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="canonical" href="https://brutaliatklats.github.io/hybridcam/" />
   <meta name="description" content="Free for hobbyists, 100% offline CNC CAD/CAM desktop app for Windows (64-bit & 32-bit Win7+). Fusion-style parametric sketching & 3D solid CSG, Plywood Flat-Pack Nesting with Dogbones, V-Carve Inlay Studio, Woodworking Wizards, 3D Relief sculpting, Dexel simulation & direct GRBL USB CNC control." />
   <meta name="keywords" content="CNC software, free CAM software, woodworking CNC, V-carve inlay calculator, plywood nesting dogbones, 3D relief carving, GRBL sender, offline CAD CAM, G-code generator, Shapeoko, Onefinity, 3018 CNC, Windows 7 32-bit CNC" />
   <meta property="og:title" content="HybridCAM — Offline Parametric CAD, Woodworking Suite &amp; CNC Control" />
@@ -28,6 +30,46 @@
     "url": "https://brutaliatklats.github.io/hybridcam/",
     "downloadUrl": "https://github.com/BrutaliAtklats/hybridcam/releases/latest",
     "softwareVersion": "0.2.0"
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "Is HybridCAM free for personal CNC woodworking and hobbyists?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. HybridCAM is dual-licensed and completely free for personal, hobbyist, and educational use with no subscriptions, no logins, and no cloud requirements."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Which CNC machines and controllers does HybridCAM support?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "HybridCAM exports G-code for GRBL, grblHAL, FluidNC, Marlin, LinuxCNC, Mach3/4, Masso G3, Fanuc/ISO, plus custom post-processors, and includes a built-in native Windows USB GRBL sender with Z touch-plate probing and Frame Job dry-run."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Does HybridCAM support tapered V-Carve inlays and plywood nesting with dogbones?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. The built-in Woodworking workspace includes a Plywood & Flat-Pack Studio (7 parametric builders, automatic Dogbone & T-Bone reliefs, multi-sheet nesting) and an Inlay Studio (live V-Carve cross-section glue-gap calculator, flat-tip compensation, auto-mirrored Male Plug toolpaths, and Butterfly/Bowtie keys)."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Will HybridCAM run on older 32-bit Windows 7 shop laptops?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. Alongside the 64-bit Windows 10/11 portable build, HybridCAM provides a dedicated 32-bit Windows 7+ compatible portable zip release."
+        }
+      }
+    ]
   }
   </script>
   <style>
@@ -345,11 +387,35 @@
         </div>
       </div>
     </section>
+    <section id="faq">
+      <div class="container">
+        <h2>Frequently Asked Questions</h2>
+        <p class="section-sub">Quick answers for CNC woodworkers, makers, and shop owners.</p>
+        <div class="grid">
+          <div class="card">
+            <h3>Is HybridCAM really free &amp; offline?</h3>
+            <p>Yes — 100% free for personal, hobbyist, and educational use. No account, no internet check, and your designs stay strictly on your own computer.</p>
+          </div>
+          <div class="card">
+            <h3>Which CNC routers does it work with?</h3>
+            <p>Any GRBL, grblHAL, FluidNC, Marlin, LinuxCNC, Mach3/4, Masso G3, or ISO G-code machine (3018 Pro, Shapeoko, Onefinity, LongMill, OpenBuilds, PrintNC, custom routers).</p>
+          </div>
+          <div class="card">
+            <h3>How does the V-Carve Inlay calculator avoid gaps?</h3>
+            <p>It visualizes your pocket depth, plug start depth, flat depth, bottom glue gap, and V-bit flat-tip compensation live, warns if the plug risks bottoming out, and auto-mirrors the Male Plug G-code.</p>
+          </div>
+          <div class="card">
+            <h3>Will it run on an older garage laptop?</h3>
+            <p>Yes! Download the dedicated <strong>32-bit / Windows 7+ Portable</strong> zip from GitHub Releases — no heavy installer or cloud client required.</p>
+          </div>
+        </div>
+      </div>
+    </section>
   </main>
 
   <footer>
     <div class="container">
-      <p>HybridCAM · Free for Personal, Hobbyist, and Educational Use · <a href="https://github.com/BrutaliAtklats/hybridcam">Source &amp; Releases on GitHub</a></p>
+      <p>HybridCAM · Free for Personal, Hobbyist, and Educational Use · <a href="https://github.com/BrutaliAtklats/hybridcam">Source &amp; Releases</a> · <a href="https://github.com/BrutaliAtklats/hybridcam/discussions">Community Discussions</a></p>
     </div>
   </footer>
 </body>

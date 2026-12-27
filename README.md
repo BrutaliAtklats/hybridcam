@@ -37,6 +37,8 @@ scoop install https://raw.githubusercontent.com/BrutaliAtklats/hybridcam/main/sc
 - **[▶ HybridCAM Live Browser Demo](https://brutaliatklats.github.io/hybridcam/demo/)** *(Full Plywood Studio, Inlay Studio, Wizards & 3D CAD in WebGL!)*
 - **[Spoilboard Surfacing G-Code Generator (.nc)](https://brutaliatklats.github.io/hybridcam/tools/spoilboard-gcode.html)**
 - **[Plywood Finger-Joint Box SVG & DXF Generator (With Dogbones)](https://brutaliatklats.github.io/hybridcam/tools/finger-box-svg.html)**
+- **[Safe-Retract Keyhole Wall-Slot G-Code Generator (.nc)](https://brutaliatklats.github.io/hybridcam/tools/keyhole-gcode.html)**
+- **[Butterfly / Bowtie (Dutchman) Key SVG & DXF Generator](https://brutaliatklats.github.io/hybridcam/tools/bowtie-svg.html)**
 - **[V-Carve Inlay Depth & Glue-Gap Calculator](https://brutaliatklats.github.io/hybridcam/tools/inlay-calculator.html)**
 - **[CNC Woodworking Feeds, Speeds & Chip-Load Calculator](https://brutaliatklats.github.io/hybridcam/tools/feeds-speeds.html)**
 - **[Plywood Kerf-Bending & Living Hinge Calculator](https://brutaliatklats.github.io/hybridcam/tools/kerf-bend.html)**

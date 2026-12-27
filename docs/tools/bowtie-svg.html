@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Free Butterfly / Bowtie (Dutchman) Key SVG &amp; DXF Generator — HybridCAM</title>
+  <meta name="description" content="Free CNC woodworking butterfly / bowtie (Dutchman) inlay key SVG and DXF generator. Auto-rounds corners to match your router bit radius and exports both slab pocket and batch plugs." />
+  <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
+  <link rel="canonical" href="https://brutaliatklats.github.io/hybridcam/tools/bowtie-svg.html" />
+  <style>
+    :root { --bg:#0b0f17; --panel:#141a24; --border:#263142; --text:#f1f5f9; --muted:#94a3b8; --accent2:#38bdf8; }
+    * { box-sizing:border-box; margin:0; padding:0; }
+    body { font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,sans-serif; background:var(--bg); color:var(--text); line-height:1.55; }
+    a { color:var(--accent2); text-decoration:none; }
+    .container { max-width:1040px; margin:0 auto; padding:24px 20px 60px; }
+    header { display:flex; justify-content:space-between; align-items:center; padding-bottom:18px; border-bottom:1px solid var(--border); margin-bottom:24px; flex-wrap:wrap; gap:12px; }
+    .brand { font-weight:800; font-size:1.15rem; color:#fff; }
+    .brand span { color:var(--accent2); }
+    h1 { font-size:clamp(1.6rem,3.5vw,2.2rem); margin-bottom:8px; }
+    .sub { color:var(--muted); margin-bottom:20px; max-width:760px; }
+    .grid { display:grid; grid-template-columns:330px 1fr; gap:18px; }
+    @media (max-width:840px){ .grid{ grid-template-columns:1fr; } }
+    .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:18px; }
+    .fgrid { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:12px; }
+    label { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--muted); font-weight:600; }
+    input, select { background:#0d1117; border:1px solid #30363d; border-radius:7px; padding:8px 10px; color:#fff; font-size:13px; }
+    .btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:10px 14px; border-radius:8px; font-weight:700; font-size:13px; border:none; cursor:pointer; }
+    .btn-primary { background:linear-gradient(135deg,#0284c7,#2563eb); color:#fff; width:100%; }
+    .btn-sec { background:#1e293b; color:#e2e8f0; border:1px solid #334155; width:100%; margin-top:8px; }
+    .cta { margin-top:20px; background:linear-gradient(135deg,rgba(245,158,11,0.18),rgba(2,132,199,0.2)); border:1px solid #fbbf24; border-radius:12px; padding:18px; display:flex; justify-content:space-between; align-items:center; gap:14px; flex-wrap:wrap; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <a href="../" class="brand">Hybrid<span>CAM</span> · Free CNC Tools</a>
+      <div style="display:flex;gap:14px;font-size:13px;font-weight:600;flex-wrap:wrap;">
+        <a href="keyhole-gcode.html">Keyhole G-Code</a>
+        <a href="bowtie-svg.html" style="color:#fff;">Bowtie SVG/DXF</a>
+        <a href="spoilboard-gcode.html">Spoilboard G-Code</a>
+        <a href="finger-box-svg.html">Box SVG/DXF</a>
+        <a href="../demo/" style="color:#fbbf24;">▶ Live Web Demo</a>
+      </div>
+    </header>
+
+    <h1>Free Butterfly / Bowtie (Dutchman) Key SVG &amp; DXF Generator</h1>
+    <p class="sub">Stabilize live-edge wood slabs cleanly on your CNC. Automatically rounds inner &amp; outer corners to match your router bit radius so hardwood keys drop right into pockets with zero chiseling.</p>
+
+    <div class="grid">
+      <div class="card">
+        <div class="fgrid">
+          <label>Key Length (mm)<input id="len" type="number" min="25" max="240" value="80" oninput="render()" /></label>
+          <label>End Width (mm)<input id="endW" type="number" min="14" max="120" value="38" oninput="render()" /></label>
+          <label>Waist Width (mm)<input id="waistW" type="number" min="8" max="90" value="18" oninput="render()" /></label>
+          <label>Router Bit Ø (mm)
+            <select id="bit" onchange="render()">
+              <option value="3.175" selected>1/8" (3.18 mm)</option>
+              <option value="6.0">6.0 mm</option>
+              <option value="6.35">1/4" (6.35 mm)</option>
+            </select>
+          </label>
+          <label>Corner Radius (mm)<input id="rad" type="number" min="1.5" max="12" step="0.2" value="2.2" oninput="render()" /></label>
+          <label>Batch Plug Qty<input id="qty" type="number" min="1" max="8" value="4" oninput="render()" /></label>
+        </div>
+        <button class="btn btn-primary" onclick="dlSvg()">⬇ Download Bowtie Key Sheet (.SVG)</button>
+        <button class="btn btn-sec" onclick="dlDxf()">⬇ Download CAD (.DXF)</button>
+      </div>
+
+      <div class="card">
+        <div id="meta" style="font-size:12.5px;color:#fbbf24;font-weight:700;margin-bottom:10px;"></div>
+        <div style="background:#0b0f17;border:1px solid #1e293b;border-radius:10px;padding:10px;">
+          <svg id="svg" style="width:100%;height:300px;display:block;"></svg>
+        </div>
+      </div>
+    </div>
+
+    <div class="cta">
+      <div>
+        <div style="font-weight:800;font-size:15.5px;">Want Direct Slab Pocket + Batch Plug G-Code with Glue Clearance &amp; Tabs?</div>
+        <div style="font-size:13px;color:#cbd5e1;">Open HybridCAM's <strong>Inlay Studio → Bowtie Key</strong> right in your browser or download the free offline desktop app.</div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <a class="btn" style="background:#f59e0b;color:#0b0f17;" href="../demo/">▶ Launch Live Web Demo</a>
+        <a class="btn" style="background:#0284c7;color:#fff;" href="https://github.com/BrutaliAtklats/hybridcam/releases/latest">⬇ Download Desktop App</a>
+      </div>
+    </div>
+  </div>
+<script>
+let keys = [];
+let sheetW = 300, sheetH = 160;
+function r2(n){ return Math.round(n * 100) / 100; }
+
+function bowtiePts(L, E, W, R) {
+  const hl = L / 2, he = E / 2, hw = Math.min(E * 0.85, W) / 2;
+  const raw = [[-hl,-he],[0,-hw],[hl,-he],[hl,he],[0,hw],[-hl,he]];
+  const rad = Math.max(0.5, Math.min(R, hw * 0.65, hl * 0.25));
+  const out = [];
+  for (let i = 0; i < raw.length; i++) {
+    const prev = raw[(i + 5) % 6], cur = raw[i], next = raw[(i + 1) % 6];
+    const v1x = prev[0] - cur[0], v1y = prev[1] - cur[1], l1 = Math.hypot(v1x, v1y);
+    const v2x = next[0] - cur[0], v2y = next[1] - cur[1], l2 = Math.hypot(v2x, v2y);
+    const u1x = v1x / l1, u1y = v1y / l1, u2x = v2x / l2, u2y = v2y / l2;
+    const dot = Math.max(-0.98, Math.min(0.98, u1x * u2x + u1y * u2y));
+    const d = Math.min(rad / Math.max(0.15, Math.tan(Math.acos(dot) * 0.5)), l1 * 0.38, l2 * 0.38);
+    const pA = [cur[0] + u1x * d, cur[1] + u1y * d];
+    const pB = [cur[0] + u2x * d, cur[1] + u2y * d];
+    for (let s = 0; s <= 5; s++) {
+      const t = s / 5, o = 1 - t;
+      out.push([r2(o*o*pA[0] + 2*o*t*cur[0] + t*t*pB[0]), r2(o*o*pA[1] + 2*o*t*cur[1] + t*t*pB[1])]);
+    }
+  }
+  return out;
+}
+
+function render() {
+  const L = Math.max(25, +document.getElementById('len').value || 80);
+  const E = Math.max(14, +document.getElementById('endW').value || 38);
+  const W = Math.max(8, +document.getElementById('waistW').value || 18);
+  const bit = +document.getElementById('bit').value || 3.175;
+  const minR = r2(bit * 0.5 + 0.2);
+  const R = Math.max(minR, +document.getElementById('rad').value || minR);
+  const qty = Math.max(1, Math.min(8, +document.getElementById('qty').value || 4));
+  const base = bowtiePts(L, E, W, R);
+
+  const cols = Math.min(qty, 2), rows = Math.ceil(qty / cols);
+  const sx = L + 18, sy = E + 18;
+  sheetW = r2(cols * sx + 24);
+  sheetH = r2(rows * sy + 24);
+  keys = [];
+  for (let i = 0; i < qty; i++) {
+    const c = i % cols, r = Math.floor(i / cols);
+    const cx = 12 + sx * (c + 0.5), cy = 12 + sy * (r + 0.5);
+    keys.push(base.map(([x, y]) => [r2(cx + x), r2(cy + y)]));
+  }
+  document.getElementById('meta').textContent = `${qty}× Bowtie Key (${L}×${E} mm, waist ${W} mm) · Effective Corner Radius R=${R} mm (safe for ${bit} mm bit)`;
+  const svg = document.getElementById('svg');
+  svg.setAttribute('viewBox', `0 0 ${sheetW} ${sheetH}`);
+  svg.innerHTML = `<rect x="0" y="0" width="${sheetW}" height="${sheetH}" rx="6" fill="#4b2e1e" stroke="#94a3b8" stroke-width="1.2"/>` +
+    keys.map(k => `<polygon points="${k.map(p => p.join(',')).join(' ')}" fill="#e6c999" stroke="#f59e0b" stroke-width="1.4"/>`).join('');
+}
+
+function dlSvg() {
+  const paths = keys.map((k, i) => `  <path id="bowtie_${i+1}" d="${k.map((p,j)=>(j===0?'M':'L')+p[0]+' '+p[1]).join(' ')} Z" fill="none" stroke="#000" stroke-width="0.2"/>`).join('\n');
+  const s = `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${sheetW}mm" height="${sheetH}mm" viewBox="0 0 ${sheetW} ${sheetH}">\n${paths}\n</svg>\n`;
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([s], { type: 'image/svg+xml' })); a.download = 'bowtie_keys_hybridcam.svg'; a.click();
+}
+function dlDxf() {
+  const out = ['0','SECTION','2','ENTITIES'];
+  for (const k of keys) {
+    for (let i = 0; i < k.length; i++) {
+      const a = k[i], b = k[(i + 1) % k.length];
+      out.push('0','LINE','8','BOWTIE','10',String(a[0]),'20',String(a[1]),'11',String(b[0]),'21',String(b[1]));
+    }
+  }
+  out.push('0','ENDSEC','0','EOF');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([out.join('\n')], { type: 'application/dxf' })); a.download = 'bowtie_keys_hybridcam.dxf'; a.click();
+}
+render();
+</script>
+</body>
+</html>

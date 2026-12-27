@@ -96,6 +96,74 @@ export const CncControlPanel: React.FC<{
     sendLine(`$J=G91 G21 ${axis}${dist} F${jogFeed}`);
   };
 
+  // Keyboard Jogging (Arrows = X/Y, PageUp/PageDown = Z, Space = Instant Feed Hold!)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (!status.connected) return;
+      if (e.code === "Space") {
+        e.preventDefault();
+        sendRt(0x21); // Instant GRBL Feed Hold!
+        onStatusMsg("Feed Hold (!) sent via Spacebar");
+        return;
+      }
+      if (status.streaming) return;
+      if (e.key === "ArrowLeft") { e.preventDefault(); jog("X", -1); }
+      else if (e.key === "ArrowRight") { e.preventDefault(); jog("X", 1); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); jog("Y", 1); }
+      else if (e.key === "ArrowDown") { e.preventDefault(); jog("Y", -1); }
+      else if (e.key === "PageUp") { e.preventDefault(); jog("Z", 1); }
+      else if (e.key === "PageDown") { e.preventDefault(); jog("Z", -1); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [status.connected, status.streaming, jogStep, jogFeed]);
+
+  // Boundary Dry-Run ("Frame Job"): traces the XY bounding box of loaded G-code at Safe Z with spindle OFF!
+  const handleFrameJobDryRun = async () => {
+    if (!gcodeText.trim()) {
+      onStatusMsg("Generate a toolpath first before framing the job");
+      return;
+    }
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const rawLine of gcodeText.split(/\r?\n/)) {
+      const line = rawLine.replace(/\(.*?\)|;.*$/g, "");
+      const xm = line.match(/X(-?\d+(?:\.\d+)?)/i);
+      const ym = line.match(/Y(-?\d+(?:\.\d+)?)/i);
+      if (xm) {
+        const x = parseFloat(xm[1]);
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+      }
+      if (ym) {
+        const y = parseFloat(ym[1]);
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+    if (!Number.isFinite(minX) || !Number.isFinite(minY)) {
+      onStatusMsg("No XY coordinates found in G-code to frame");
+      return;
+    }
+    const frameLines = [
+      "M5",
+      "G90 G21",
+      "G0 Z15.000",
+      `G0 X${minX.toFixed(3)} Y${minY.toFixed(3)}`,
+      `G1 X${maxX.toFixed(3)} Y${minY.toFixed(3)} F${Math.max(800, jogFeed)}`,
+      `G1 X${maxX.toFixed(3)} Y${maxY.toFixed(3)} F${Math.max(800, jogFeed)}`,
+      `G1 X${minX.toFixed(3)} Y${maxY.toFixed(3)} F${Math.max(800, jogFeed)}`,
+      `G1 X${minX.toFixed(3)} Y${minY.toFixed(3)} F${Math.max(800, jogFeed)}`,
+    ];
+    try {
+      await invoke("start_gcode_stream_ipc", { lines: frameLines });
+      onStatusMsg(`Framing dry-run: X[${minX.toFixed(1)}..${maxX.toFixed(1)}] Y[${minY.toFixed(1)}..${maxY.toFixed(1)}] mm (Spindle OFF)`);
+    } catch (err) {
+      onStatusMsg(String(err));
+    }
+  };
+
   const stateColor =
     status.state === "Idle"
       ? "#4ade80"
@@ -345,6 +413,18 @@ export const CncControlPanel: React.FC<{
           >
             Stop
           </button>
+        </div>
+        <button
+          type="button"
+          disabled={!status.connected || !gcodeText || status.streaming}
+          onClick={handleFrameJobDryRun}
+          title="Trace the XY bounding box of your G-code at Safe Z=15mm with Spindle OFF to verify stock & clamp clearance"
+          style={{ ...UI.btnSecondary, width: "100%", color: "#38bdf8", borderColor: "#0696d7", fontSize: 11 }}
+        >
+          ⛶ Frame Job Boundary (Dry Run · Spindle OFF)
+        </button>
+        <div style={{ fontSize: 10, color: "var(--hc-muted, #94a3b8)", textAlign: "center" }}>
+          Keyboard Jog: Arrows = X/Y · PgUp/PgDn = Z · Space = Feed Hold (!)
         </div>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 4, fontSize: 10 }}>
           <button type="button" disabled={!status.connected} onClick={() => sendRt(0x92)} style={UI.btnSecondary}>Feed -10%</button>

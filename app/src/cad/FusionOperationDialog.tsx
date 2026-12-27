@@ -1,8 +1,8 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useRef } from "react";
 import { ParamInput } from "../ParametricModal";
 import { BooleanOp, resolveSolidNode, SolidModelNode } from "../solidCsg";
 import { UI } from "../uiTheme";
-import { VectorShape } from "../vectorSketch";
+import { SketchRegion, VectorShape } from "../vectorSketch";
 import {
   APPEARANCE_PRESETS,
   BOLT_HOLE_PRESETS,
@@ -15,30 +15,36 @@ interface Props {
   dialog: FusionOpDialogState | null;
   stock: { widthMm: number; depthMm: number; thicknessMm: number };
   sketches: VectorShape[];
+  sketchRegions?: SketchRegion[];
   solidModels: SolidModelNode[];
   constructionPlanes: ConstructionPlane[];
   activeSolid: SolidModelNode | null;
   sectionAnalysis: SectionAnalysisState;
   paramEnv: Record<string, number>;
   snap3dToFloor: boolean;
+  measurePoints?: Array<[number, number, number]>;
+  onClearMeasurePoints?: () => void;
   onUpdateDialog: (next: FusionOpDialogState) => void;
   onChangeSectionAnalysis: (next: SectionAnalysisState) => void;
   onApplyAppearance: (hex: string) => void;
   onConfirm: () => void;
   onCancel: () => void;
-  onPickSketchPlane: (zMm: number) => void;
+  onPickSketchPlane: (zMm: number, plane?: "XY" | "XZ" | "YZ") => void;
 }
 
 export const FusionOperationDialog: React.FC<Props> = ({
   dialog,
   stock,
   sketches,
+  sketchRegions = [],
   solidModels,
   constructionPlanes,
   activeSolid,
   sectionAnalysis,
   paramEnv,
   snap3dToFloor,
+  measurePoints = [],
+  onClearMeasurePoints,
   onUpdateDialog,
   onChangeSectionAnalysis,
   onApplyAppearance,
@@ -46,6 +52,30 @@ export const FusionOperationDialog: React.FC<Props> = ({
   onCancel,
   onPickSketchPlane,
 }) => {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const dialogKey = dialog ? `${dialog.kind}:${dialog.draftSolid?.id ?? dialog.editingSolidId ?? ""}` : "";
+
+  // Auto-focus the primary numeric/dimension input when opening a Fusion dialog (so E -> type 15 -> Enter works!)
+  useEffect(() => {
+    if (!dialogKey || !dialogRef.current) return;
+    const id = window.setTimeout(() => {
+      const root = dialogRef.current;
+      if (!root) return;
+      const inputs = Array.from(root.querySelectorAll<HTMLInputElement>("input:not([type='checkbox']):not([type='radio'])"));
+      // Prefer the H / Dist input for extrude/hole/box, otherwise first numeric/param input
+      const preferred =
+        inputs.find((inp) => inp.closest("label")?.textContent?.includes("H / Dist")) ??
+        inputs.find((inp) => inp.type === "number" || inp.inputMode === "decimal") ??
+        inputs.find((inp) => inp.closest("label")?.textContent !== "Feature Name") ??
+        inputs[0];
+      if (preferred) {
+        preferred.focus();
+        preferred.select();
+      }
+    }, 20);
+    return () => window.clearTimeout(id);
+  }, [dialogKey]);
+
   useEffect(() => {
     if (!dialog) return;
     const onKey = (e: KeyboardEvent) => {
@@ -54,7 +84,7 @@ export const FusionOperationDialog: React.FC<Props> = ({
         onCancel();
       } else if (e.key === "Enter" && dialog.kind !== "sketchPlane" && dialog.kind !== "measure") {
         const tag = (e.target as HTMLElement | null)?.tagName;
-        if (tag !== "INPUT" && tag !== "SELECT") {
+        if (tag !== "SELECT" && tag !== "TEXTAREA") {
           e.preventDefault();
           onConfirm();
         }
@@ -92,12 +122,13 @@ export const FusionOperationDialog: React.FC<Props> = ({
 
   return (
     <div
+      ref={dialogRef}
       style={{
         position: "absolute",
         top: 196,
         right: 14,
         width: 274,
-        maxHeight: "calc(100% - 246px)",
+        maxHeight: "calc(100% - 240px)",
         overflowY: "auto",
         zIndex: 34,
         display: "flex",
@@ -125,40 +156,83 @@ export const FusionOperationDialog: React.FC<Props> = ({
         </button>
       </div>
 
-      {/* 1. CREATE SKETCH PLANE PICKER */}
-      {dialog.kind === "sketchPlane" && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-          <div style={{ fontSize: 11, color: "#94a3b8" }}>Select a plane or face to start sketching:</div>
-          <button type="button" onClick={() => onPickSketchPlane(0)} style={{ ...UI.btnAccentSmall, textAlign: "left", padding: "7px 10px" }}>
-            XY Top of Stock (Z = 0.0 mm)
+      {/* 1. CREATE SKETCH PLANE PICKER (color-coded 1-to-1 with glowing 3D planes, including XZ Front & YZ Right!) */}
+      {dialog.kind === "sketchPlane" && (() => {
+        const planeBtn = (hex: string, label: string, zMm: number, key: string, planeAxis: "XY" | "XZ" | "YZ" = "XY") => (
+          <button
+            key={key}
+            type="button"
+            onClick={() => onPickSketchPlane(zMm, planeAxis)}
+            style={{
+              ...UI.btnSecondary,
+              textAlign: "left",
+              padding: "7px 10px",
+              borderLeft: `4px solid ${hex}`,
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              color: "#f1f5f9",
+            }}
+          >
+            <span
+              style={{
+                width: 10,
+                height: 10,
+                borderRadius: 3,
+                background: hex,
+                boxShadow: `0 0 6px ${hex}`,
+                flexShrink: 0,
+              }}
+            />
+            <span style={{ fontSize: 11.5 }}>{label}</span>
           </button>
-          <button type="button" onClick={() => onPickSketchPlane(-stock.thicknessMm)} style={{ ...UI.btnSecondary, textAlign: "left", padding: "7px 10px" }}>
-            XY Stock Floor (Z = {-stock.thicknessMm.toFixed(1)} mm)
-          </button>
-          <button type="button" onClick={() => onPickSketchPlane(-stock.thicknessMm * 0.5)} style={{ ...UI.btnSecondary, textAlign: "left", padding: "7px 10px" }}>
-            XY Midplane (Z = {(-stock.thicknessMm * 0.5).toFixed(1)} mm)
-          </button>
-          {activeSolid && (
-            <button
-              type="button"
-              onClick={() => onPickSketchPlane(Number((activeSolid.zMm + activeSolid.heightMm * 0.5).toFixed(2)))}
-              style={{ ...UI.btnSecondary, textAlign: "left", padding: "7px 10px", color: "#4ade80" }}
-            >
-              {activeSolid.name} Top Face (Z = {(activeSolid.zMm + activeSolid.heightMm * 0.5).toFixed(1)} mm)
-            </button>
-          )}
-          {constructionPlanes.map((pl) => (
-            <button
-              key={pl.id}
-              type="button"
-              onClick={() => onPickSketchPlane(pl.offsetMm)}
-              style={{ ...UI.btnSecondary, textAlign: "left", padding: "7px 10px", color: "#fbbf24" }}
-            >
-              {pl.name} ({pl.axis} · {pl.offsetMm.toFixed(1)} mm)
-            </button>
-          ))}
-        </div>
-      )}
+        );
+        const cpPalette = ["#fb923c", "#38bdf8", "#e879f9", "#facc15"];
+        return (
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <div style={{ fontSize: 11, color: "#94a3b8" }}>Click a color-coded 3D plane or pick below:</div>
+            {planeBtn("#f59e0b", "XY Top of Stock (Z = 0.0 mm)", 0, "xy-top", "XY")}
+            {planeBtn("#a855f7", `XY Midplane (Z = ${(-stock.thicknessMm * 0.5).toFixed(1)} mm)`, Number((-stock.thicknessMm * 0.5).toFixed(2)), "xy-mid", "XY")}
+            {planeBtn("#f43f5e", `XY Stock Floor (Z = ${(-stock.thicknessMm).toFixed(1)} mm)`, -stock.thicknessMm, "xy-floor", "XY")}
+            {planeBtn("#06b6d4", "XZ Front Vertical Plane (Y = 0.0 mm)", 0, "xz-front", "XZ")}
+            {planeBtn("#ec4899", "YZ Right Vertical Plane (X = 0.0 mm)", 0, "yz-right", "YZ")}
+            {activeSolid && (
+              <>
+                {planeBtn(
+                  "#22c55e",
+                  `${activeSolid.name} Top Face (Z = ${(activeSolid.zMm + activeSolid.heightMm * 0.5).toFixed(1)} mm)`,
+                  Number((activeSolid.zMm + activeSolid.heightMm * 0.5).toFixed(2)),
+                  "body-top",
+                  "XY"
+                )}
+                {planeBtn(
+                  "#14b8a6",
+                  `${activeSolid.name} Midplane (Z = ${activeSolid.zMm.toFixed(1)} mm)`,
+                  Number(activeSolid.zMm.toFixed(2)),
+                  "body-mid",
+                  "XY"
+                )}
+                {planeBtn(
+                  "#ec4899",
+                  `${activeSolid.name} Bottom Face (Z = ${(activeSolid.zMm - activeSolid.heightMm * 0.5).toFixed(1)} mm)`,
+                  Number((activeSolid.zMm - activeSolid.heightMm * 0.5).toFixed(2)),
+                  "body-bot",
+                  "XY"
+                )}
+              </>
+            )}
+            {constructionPlanes.map((pl, idx) =>
+              planeBtn(
+                cpPalette[idx % cpPalette.length],
+                `${pl.name} (${pl.axis} · ${pl.offsetMm.toFixed(1)} mm)`,
+                pl.offsetMm,
+                pl.id,
+                pl.axis
+              )
+            )}
+          </div>
+        );
+      })()}
 
       {/* 2. CREATE / EDIT SOLID FEATURE DIALOG */}
       {(dialog.kind === "createSolid" || dialog.kind === "editSolid") && draft && resolvedDraft && (
@@ -205,24 +279,102 @@ export const FusionOperationDialog: React.FC<Props> = ({
             </div>
           </div>
 
-          {/* Profile Sketch Selectors */}
-          {(draft.kind === "extrude" || draft.kind === "loft" || draft.kind === "sweep") && sketches.length > 0 && (
+          {/* Multi-Region Extrude Badge & Live 3D Profile Pick Tip */}
+          {draft.kind === "extrude" && (
+            <div style={{ padding: "5px 8px", borderRadius: 5, background: "rgba(6, 150, 215, 0.16)", border: "1px solid rgba(56, 189, 248, 0.45)", fontSize: 10.5, color: "#bae6fd" }}>
+              {draft.customProfiles && draft.customProfiles.length > 1 ? (
+                <strong style={{ color: "#38bdf8" }}>◈ {draft.customProfiles.length} Profiles Selected · </strong>
+              ) : null}
+              Click or Ctrl+Click sketch profiles in 3D to add/remove them!
+            </div>
+          )}
+
+          {/* Profile Sketch Selectors (includes decomposed intersection/split regions + normal sketches!) */}
+          {(draft.kind === "extrude" || draft.kind === "revolve" || draft.kind === "loft" || draft.kind === "sweep") && (sketches.length > 0 || sketchRegions.length > 0) && (
             <label style={{ display: "flex", flexDirection: "column", gap: 2, fontSize: 11, color: "#94a3b8" }}>
-              <span>{draft.kind === "loft" ? "Profile 1 (Bottom)" : draft.kind === "sweep" ? "Path Sketch" : "Profile Sketch"}</span>
+              <span>{draft.kind === "loft" ? "Profile 1 (Bottom)" : draft.kind === "sweep" ? "Path Sketch" : draft.kind === "revolve" ? "Revolve Profile Sketch" : "Profile Sketch / Region"}</span>
               <select
                 value={draft.sketchId ?? ""}
                 onChange={(e) => {
-                  const sk = sketches.find((s) => s.id === e.target.value);
+                  const val = e.target.value;
+                  const reg = sketchRegions.find((r) => r.id === val);
+                  if (reg && draft.kind === "extrude") {
+                    const customProfile = reg.isDerivedRegion
+                      ? {
+                          outer: reg.outer.map(([px, py]): [number, number] => [px - reg.xMm, py - reg.yMm]),
+                          holes: reg.holes.map((h) => h.map(([px, py]): [number, number] => [px - reg.xMm, py - reg.yMm])),
+                        }
+                      : undefined;
+                    patchDraft({
+                      sketchId: reg.id,
+                      xMm: reg.xMm,
+                      yMm: reg.yMm,
+                      widthMm: reg.widthMm,
+                      depthMm: reg.heightMm,
+                      rotZDeg: 0,
+                      customProfile,
+                      customProfiles: undefined,
+                    });
+                    return;
+                  }
+                  const sk = sketches.find((s) => s.id === val);
                   patchDraft({
-                    sketchId: e.target.value,
+                    sketchId: val,
+                    customProfile: undefined,
+                    customProfiles: undefined,
                     ...(sk ? { xMm: sk.xMm, yMm: sk.yMm, widthMm: sk.widthMm, depthMm: sk.heightMm, rotZDeg: sk.rotationDeg } : {}),
                   });
                 }}
                 style={UI.input}
               >
-                {sketches.map((sk) => (
-                  <option key={sk.id} value={sk.id}>{sk.name}</option>
-                ))}
+                {draft.kind === "revolve" && <option value="">Default Dome Profile</option>}
+                {draft.kind === "extrude" &&
+                  sketchRegions.map((reg) => (
+                    <option key={reg.id} value={reg.id}>
+                      {reg.isDerivedRegion ? `◈ ${reg.name}` : reg.name}
+                    </option>
+                  ))}
+                {sketches
+                  .filter((sk) => draft.kind !== "extrude" || !sketchRegions.some((r) => r.id === sk.id))
+                  .map((sk) => (
+                    <option key={sk.id} value={sk.id}>{sk.name}</option>
+                  ))}
+              </select>
+            </label>
+          )}
+
+          {/* True Body Shell Target Picker */}
+          {draft.kind === "shell" && solidModels.length > 0 && (
+            <label style={{ display: "flex", flexDirection: "column", gap: 2, fontSize: 11, color: "#94a3b8" }}>
+              <span>Target Body to Hollow</span>
+              <select
+                value={draft.shellTargetId ?? ""}
+                onChange={(e) => {
+                  const tgt = solidModels.find((m) => m.id === e.target.value);
+                  patchDraft({
+                    shellTargetId: e.target.value || undefined,
+                    ...(tgt
+                      ? {
+                          name: `Shell ${tgt.name}`,
+                          xMm: tgt.xMm,
+                          yMm: tgt.yMm,
+                          zMm: tgt.zMm,
+                          widthMm: tgt.widthMm,
+                          depthMm: tgt.depthMm,
+                          heightMm: tgt.heightMm,
+                          rotZDeg: tgt.rotZDeg,
+                        }
+                      : {}),
+                  });
+                }}
+                style={UI.input}
+              >
+                <option value="">Standalone Hollow Box</option>
+                {solidModels
+                  .filter((m) => m.boolOp !== "subtract")
+                  .map((m) => (
+                    <option key={m.id} value={m.id}>{m.name} ({m.kind})</option>
+                  ))}
               </select>
             </label>
           )}
@@ -265,56 +417,111 @@ export const FusionOperationDialog: React.FC<Props> = ({
               />
             </label>
           )}
-          {draft.kind === "extrude" && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-              <span style={{ fontSize: 11, color: "#94a3b8" }}>Direction</span>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 4 }}>
-                {(
-                  [
-                    ["oneSide", "One Side"],
-                    ["symmetric", "Symmetric"],
-                    ["twoSides", "Two Sides"],
-                  ] as ["oneSide" | "symmetric" | "twoSides", string][]
-                ).map(([dir, lbl]) => (
-                  <button
-                    key={dir}
-                    type="button"
-                    onClick={() => patchDraft({ extrudeDir: dir })}
-                    style={{
-                      padding: "4px 4px",
-                      borderRadius: 5,
-                      border: `1px solid ${(draft.extrudeDir ?? "oneSide") === dir ? "#0696d7" : "#3c3f44"}`,
-                      background: (draft.extrudeDir ?? "oneSide") === dir ? "#0696d7" : "#202225",
-                      color: "#fff",
-                      fontSize: 10,
-                      fontWeight: 600,
-                      cursor: "pointer",
-                    }}
-                  >
-                    {lbl}
-                  </button>
-                ))}
+          {draft.kind === "extrude" && (() => {
+            const curDir = draft.extrudeDir ?? "oneSide";
+            const curH1 = Math.max(0.5, draft.heightMm);
+            const curH2 = Math.max(0.5, draft.heightMm2 ?? curH1 * 0.5);
+            // Recover exact sketch plane Z so switching One Side <-> Symmetric <-> Two Sides always anchors cleanly to the sketch plane!
+            const planeZ =
+              curDir === "symmetric"
+                ? draft.zMm
+                : curDir === "twoSides"
+                ? draft.zMm - (curH1 - curH2) * 0.5
+                : draft.zMm - (draft.boolOp === "subtract" ? -curH1 * 0.5 : curH1 * 0.5);
+            const setDir = (nextDir: "oneSide" | "symmetric" | "twoSides") => {
+              const nextZ =
+                nextDir === "symmetric"
+                  ? planeZ
+                  : nextDir === "twoSides"
+                  ? planeZ + (curH1 - curH2) * 0.5
+                  : planeZ + (draft.boolOp === "subtract" ? -curH1 * 0.5 : curH1 * 0.5);
+              patchDraft({
+                extrudeDir: nextDir,
+                heightMm2: nextDir === "twoSides" ? curH2 : draft.heightMm2,
+                zMm: Number(nextZ.toFixed(2)),
+              });
+            };
+            return (
+              <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                <span style={{ fontSize: 11, color: "#94a3b8" }}>Direction</span>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 4 }}>
+                  {(
+                    [
+                      ["oneSide", "One Side"],
+                      ["symmetric", "Symmetric"],
+                      ["twoSides", "Two Sides"],
+                    ] as ["oneSide" | "symmetric" | "twoSides", string][]
+                  ).map(([dir, lbl]) => (
+                    <button
+                      key={dir}
+                      type="button"
+                      onClick={() => setDir(dir)}
+                      style={{
+                        padding: "4px 4px",
+                        borderRadius: 5,
+                        border: `1px solid ${curDir === dir ? "#0696d7" : "#3c3f44"}`,
+                        background: curDir === dir ? "#0696d7" : "#202225",
+                        color: "#fff",
+                        fontSize: 10,
+                        fontWeight: 600,
+                        cursor: "pointer",
+                      }}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+                {curDir === "twoSides" && (
+                  <label style={{ display: "flex", flexDirection: "column", gap: 2, fontSize: 11, color: "#94a3b8" }}>
+                    <span>Side 2 Distance (mm)</span>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0.5"
+                      value={curH2}
+                      onChange={(e) => {
+                        const nextH2 = Math.max(0.5, Number(e.target.value) || 0.5);
+                        patchDraft({
+                          heightMm2: nextH2,
+                          zMm: Number((planeZ + (curH1 - nextH2) * 0.5).toFixed(2)),
+                        });
+                      }}
+                      style={UI.input}
+                    />
+                  </label>
+                )}
               </div>
-              {draft.extrudeDir === "twoSides" && (
-                <label style={{ display: "flex", flexDirection: "column", gap: 2, fontSize: 11, color: "#94a3b8" }}>
-                  <span>Side 2 Distance (mm)</span>
-                  <input
-                    type="number"
-                    step="0.5"
-                    min="0.5"
-                    value={draft.heightMm2 ?? Number((draft.heightMm * 0.5).toFixed(1))}
-                    onChange={(e) => patchDraft({ heightMm2: Math.max(0.5, Number(e.target.value)) })}
-                    style={UI.input}
-                  />
-                </label>
-              )}
-            </div>
-          )}
+            );
+          })()}
           {(draft.kind === "extrude" || draft.kind === "loft" || draft.kind === "box" || draft.kind === "cylinder") && (
             <ParamInput label="Draft / Taper Angle" unit="°" value={resolvedDraft.taperDeg ?? 0} expr={draft.paramExprs?.taperDeg} env={paramEnv} onChange={(v, ex) => patchDraftParam("taperDeg", Math.max(-45, Math.min(45, v)), ex)} />
           )}
           {draft.kind === "revolve" && (
-            <ParamInput label="Revolve Angle" unit="°" value={resolvedDraft.revolveDeg ?? 360} expr={draft.paramExprs?.revolveDeg} env={paramEnv} onChange={(v, ex) => patchDraftParam("revolveDeg", Math.max(15, Math.min(360, v)), ex)} />
+            <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+              <span style={{ fontSize: 11, color: "#94a3b8" }}>Revolve Axis</span>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4 }}>
+                {(["Y", "X"] as const).map((ax) => (
+                  <button
+                    key={ax}
+                    type="button"
+                    onClick={() => patchDraft({ revolveAxis: ax })}
+                    style={{
+                      padding: "4px 4px",
+                      borderRadius: 5,
+                      border: `1px solid ${(draft.revolveAxis ?? "Y") === ax ? "#0696d7" : "#3c3f44"}`,
+                      background: (draft.revolveAxis ?? "Y") === ax ? "#0696d7" : "#202225",
+                      color: "#fff",
+                      fontSize: 10,
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {ax === "Y" ? "Y Axis (Vertical)" : "X Axis (Horizontal)"}
+                  </button>
+                ))}
+              </div>
+              <ParamInput label="Revolve Angle" unit="°" value={resolvedDraft.revolveDeg ?? 360} expr={draft.paramExprs?.revolveDeg} env={paramEnv} onChange={(v, ex) => patchDraftParam("revolveDeg", Math.max(15, Math.min(360, v)), ex)} />
+            </div>
           )}
           {(draft.kind === "shell" || draft.kind === "sweep" || draft.kind === "rib") && (
             <ParamInput
@@ -327,6 +534,9 @@ export const FusionOperationDialog: React.FC<Props> = ({
           )}
           {draft.kind === "hole" && (
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              <div style={{ fontSize: 10.5, color: "#38bdf8", background: "rgba(6, 150, 215, 0.14)", border: "1px solid rgba(56, 189, 248, 0.35)", borderRadius: 5, padding: "4px 7px" }}>
+                Tip: Click any 3D body face to drop this hole right where you click!
+              </div>
               <span style={{ fontSize: 11, color: "#94a3b8" }}>Standard Bolt Presets</span>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 4 }}>
                 {BOLT_HOLE_PRESETS.map((bp) => (
@@ -951,18 +1161,67 @@ export const FusionOperationDialog: React.FC<Props> = ({
         </div>
       )}
 
-      {/* 8. MEASURE / INSPECT DIALOG */}
+      {/* 8. MEASURE / INSPECT DIALOG (True 2-Point 3D Measure + Body Summary) */}
       {dialog.kind === "measure" && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 12 }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 8, fontSize: 12 }}>
+          <div style={{ padding: 8, borderRadius: 6, background: "#1e2126", border: "1px solid #35383d", display: "flex", flexDirection: "column", gap: 4 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <span style={{ fontSize: 10, fontWeight: 800, color: "#38bdf8", letterSpacing: "0.06em" }}>
+                2-POINT 3D DISTANCE
+              </span>
+              {measurePoints.length > 0 && onClearMeasurePoints && (
+                <button
+                  type="button"
+                  onClick={onClearMeasurePoints}
+                  style={{ ...UI.btnSecondary, fontSize: 10, padding: "1px 6px" }}
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+            {measurePoints.length === 0 && (
+              <div style={{ fontSize: 11, color: "#9aa0a6" }}>
+                Click any 2 points on 3D bodies or sketches in the viewport to measure exact distance.
+              </div>
+            )}
+            {measurePoints.length === 1 && (
+              <div style={{ fontSize: 11, color: "#fbbf24" }}>
+                Point 1: ({measurePoints[0][0].toFixed(2)}, {measurePoints[0][1].toFixed(2)}, {measurePoints[0][2].toFixed(2)}) mm — click Point 2...
+              </div>
+            )}
+            {measurePoints.length >= 2 && (() => {
+              const [a, b] = measurePoints;
+              const dx = b[0] - a[0];
+              const dy = b[1] - a[1];
+              const dz = b[2] - a[2];
+              const dist = Math.hypot(dx, dy, dz);
+              return (
+                <>
+                  <div style={{ fontSize: 15, fontWeight: 800, color: "#4ade80" }}>
+                    {dist.toFixed(2)} mm
+                  </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 4, fontSize: 11, color: "#cbd5e1" }}>
+                    <div>ΔX: <strong>{Math.abs(dx).toFixed(2)}</strong></div>
+                    <div>ΔY: <strong>{Math.abs(dy).toFixed(2)}</strong></div>
+                    <div>ΔZ: <strong>{Math.abs(dz).toFixed(2)}</strong></div>
+                  </div>
+                  <div style={{ fontSize: 10, color: "#94a3b8" }}>
+                    P1: ({a[0].toFixed(1)}, {a[1].toFixed(1)}, {a[2].toFixed(1)}) → P2: ({b[0].toFixed(1)}, {b[1].toFixed(1)}, {b[2].toFixed(1)})
+                  </div>
+                </>
+              );
+            })()}
+          </div>
+
           {activeSolid ? (
-            <>
+            <div style={{ display: "flex", flexDirection: "column", gap: 3, borderTop: "1px solid #35383d", paddingTop: 6 }}>
               <div>Selected Body: <strong>{activeSolid.name}</strong></div>
               <div>Bounding Box: <strong>{activeSolid.widthMm.toFixed(2)} × {activeSolid.depthMm.toFixed(2)} × {activeSolid.heightMm.toFixed(2)} mm</strong></div>
               <div>Center (X, Y, Z): <strong>({activeSolid.xMm.toFixed(1)}, {activeSolid.yMm.toFixed(1)}, {activeSolid.zMm.toFixed(1)}) mm</strong></div>
               <div>Approx. Volume: <strong>{((activeSolid.widthMm * activeSolid.depthMm * activeSolid.heightMm) / 1000).toFixed(2)} cm³</strong></div>
-            </>
+            </div>
           ) : (
-            <div style={{ color: "#94a3b8" }}>Select a body in the Browser to inspect its exact dimensions and volume.</div>
+            <div style={{ color: "#94a3b8", fontSize: 11 }}>Select a body in the Browser to also inspect its bounding box and volume.</div>
           )}
         </div>
       )}

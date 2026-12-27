@@ -5,6 +5,7 @@ import { VectorShape } from "../vectorSketch";
 
 interface Props {
   shading: "material" | "clay" | "wireframe" | "heatmap";
+  showVisibleEdges: boolean;
   showAxesAndGrid: boolean;
   showStockOverlay: boolean;
   snap3dToFloor: boolean;
@@ -13,8 +14,10 @@ interface Props {
   solidModels: SolidModelNode[];
   activeSolidId: string;
   rollbackIndex: number | null;
-  onSetCameraPreset: (preset: "iso" | "top" | "front" | "side") => void;
+  onSetCameraPreset: (preset: "iso" | "top" | "bottom" | "front" | "back" | "left" | "side") => void;
+  onFitToDesign?: () => void;
   onSetShading: (s: "material" | "clay" | "wireframe") => void;
+  onToggleVisibleEdges: () => void;
   onToggleAxesAndGrid: () => void;
   onToggleStockOverlay: () => void;
   onToggleFloorSnap: (on: boolean) => void;
@@ -33,6 +36,7 @@ interface Props {
  */
 export const FusionViewportControls: React.FC<Props> = ({
   shading,
+  showVisibleEdges,
   showAxesAndGrid,
   showStockOverlay,
   snap3dToFloor,
@@ -42,7 +46,9 @@ export const FusionViewportControls: React.FC<Props> = ({
   activeSolidId,
   rollbackIndex,
   onSetCameraPreset,
+  onFitToDesign,
   onSetShading,
+  onToggleVisibleEdges,
   onToggleAxesAndGrid,
   onToggleStockOverlay,
   onToggleFloorSnap,
@@ -108,28 +114,37 @@ export const FusionViewportControls: React.FC<Props> = ({
           <span style={{ fontSize: 8, fontWeight: 700, color: "#8b929a", letterSpacing: "0.08em" }}>N</span>
         </div>
 
-        {/* 3D Isometric Cube Faces */}
+        {/* 3D Isometric Cube Faces (TOP / FRONT / RIGHT / LEFT / BACK / BOT) */}
         <div
           style={{
-            width: 84,
+            width: 92,
             display: "grid",
-            gridTemplateColumns: "1fr 1fr",
+            gridTemplateColumns: "1fr 1fr 1fr",
             gap: 2,
             padding: 4,
             borderRadius: 8,
-            background: "rgba(32, 34, 37, 0.85)",
+            background: "rgba(32, 34, 37, 0.88)",
             border: "1px solid #44484e",
             boxShadow: "0 8px 22px rgba(0,0,0,0.5)",
           }}
         >
-          <button type="button" onClick={() => onSetCameraPreset("top")} style={{ ...faceStyle, gridColumn: "1 / span 2", height: 22, borderRadius: "4px 4px 2px 2px" }}>
+          <button type="button" title="Top View" onClick={() => onSetCameraPreset("top")} style={{ ...faceStyle, gridColumn: "1 / span 3", height: 20, borderRadius: "4px 4px 2px 2px" }}>
             TOP
           </button>
-          <button type="button" onClick={() => onSetCameraPreset("front")} style={{ ...faceStyle, height: 26, borderRadius: "2px 2px 2px 4px" }}>
+          <button type="button" title="Left View" onClick={() => onSetCameraPreset("left")} style={{ ...faceStyle, height: 24, borderRadius: 2, fontSize: 8 }}>
+            L
+          </button>
+          <button type="button" title="Front View" onClick={() => onSetCameraPreset("front")} style={{ ...faceStyle, height: 24, borderRadius: 2 }}>
             FRONT
           </button>
-          <button type="button" onClick={() => onSetCameraPreset("side")} style={{ ...faceStyle, height: 26, borderRadius: "2px 2px 4px 2px" }}>
-            RIGHT
+          <button type="button" title="Right View" onClick={() => onSetCameraPreset("side")} style={{ ...faceStyle, height: 24, borderRadius: 2, fontSize: 8 }}>
+            R
+          </button>
+          <button type="button" title="Back View" onClick={() => onSetCameraPreset("back")} style={{ ...faceStyle, gridColumn: "1 / span 2", height: 18, borderRadius: "2px 2px 2px 4px", fontSize: 8 }}>
+            BACK
+          </button>
+          <button type="button" title="Bottom View" onClick={() => onSetCameraPreset("bottom")} style={{ ...faceStyle, height: 18, borderRadius: "2px 2px 4px 2px", fontSize: 8 }}>
+            BOT
           </button>
         </div>
       </div>
@@ -155,8 +170,8 @@ export const FusionViewportControls: React.FC<Props> = ({
       >
         <button
           type="button"
-          title="Fit to Window"
-          onClick={() => onSetCameraPreset("iso")}
+          title="Fit Design to Window (F6)"
+          onClick={() => (onFitToDesign ? onFitToDesign() : onSetCameraPreset("iso"))}
           style={{ padding: "3px 8px", borderRadius: 4, border: "none", background: "transparent", color: "#d4d7dc", fontSize: 11, fontWeight: 600, cursor: "pointer" }}
         >
           ⛶ Fit
@@ -183,6 +198,23 @@ export const FusionViewportControls: React.FC<Props> = ({
           </button>
         ))}
         <div style={{ width: 1, height: 14, background: "#44484e" }} />
+        <button
+          type="button"
+          title="Toggle Visible Crease Edges (Shaded with Visible Edges)"
+          onClick={onToggleVisibleEdges}
+          style={{
+            padding: "3px 7px",
+            borderRadius: 4,
+            border: "none",
+            background: showVisibleEdges ? "rgba(6, 150, 215, 0.22)" : "transparent",
+            color: showVisibleEdges ? "#38bdf8" : "#8b929a",
+            fontSize: 11,
+            fontWeight: 600,
+            cursor: "pointer",
+          }}
+        >
+          ◩ Edges
+        </button>
         <button
           type="button"
           onClick={onToggleAxesAndGrid}

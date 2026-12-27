@@ -25,8 +25,15 @@ interface Props {
   onAddSketchText: () => void;
   onOpenSketchOffsetDialog: () => void;
   onMirrorSketchX: () => void;
+  onMirrorSketchY: () => void;
   onCenterSketch: () => void;
   onFilletSketchCorner: () => void;
+  onChamferSketchCorner: () => void;
+  activeDogboneMode?: "none" | "dogbone" | "tbone";
+  onCycleDogboneCorner: () => void;
+  onExportSketchDxf: () => void;
+  onExportAssemblyStl: () => void;
+  onExportAssembly3mf: () => void;
   onDeleteSketch: () => void;
   onFinishSketch: () => void;
   onImportSvgFile: (file: File) => void;
@@ -55,6 +62,7 @@ interface Props {
   onOpenMirrorDialog: () => void;
   onOpenMeasureDialog: () => void;
   onOpenShortcutBox: () => void;
+  onOpenShortcutsHelp: () => void;
   onSnapActiveToFloor: () => void;
   onOpenParameters: () => void;
   onDeleteActiveSolid: () => void;
@@ -275,17 +283,17 @@ export const FusionTopRibbon: React.FC<Props> = (props) => {
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 11, color: "#9aa0a6" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 7 }} title="Choose which design layers merge into the final CNC Relief & Toolpaths">
             <span style={{ fontSize: 9, fontWeight: 700, color: "#6c727a", letterSpacing: "0.06em" }}>STACK</span>
-            <label style={{ display: "flex", alignItems: "center", gap: 3, cursor: "pointer", color: props.enablePictureMode ? "#e5e7eb" : "#6c727a" }}>
+            <label title="Include Photo / Depth-Map Relief layers in the final CNC job" style={{ display: "flex", alignItems: "center", gap: 3, cursor: "pointer", color: props.enablePictureMode ? "#e5e7eb" : "#6c727a" }}>
               <input type="checkbox" checked={props.enablePictureMode} onChange={(e) => props.onToggleInclude("picture", e.target.checked)} />
               Photo
             </label>
-            <label style={{ display: "flex", alignItems: "center", gap: 3, cursor: "pointer", color: props.enableVectorMode ? "#e5e7eb" : "#6c727a" }}>
+            <label title="Include 2D Vector Sketch toolpaths (cutouts, pockets, V-carve) in the final CNC job" style={{ display: "flex", alignItems: "center", gap: 3, cursor: "pointer", color: props.enableVectorMode ? "#e5e7eb" : "#6c727a" }}>
               <input type="checkbox" checked={props.enableVectorMode} onChange={(e) => props.onToggleInclude("vector", e.target.checked)} />
               Sketch
             </label>
-            <label style={{ display: "flex", alignItems: "center", gap: 3, cursor: "pointer", color: props.enable3dModelMode ? "#e5e7eb" : "#6c727a" }}>
+            <label title="Include 3D Solid CAD models in the final CNC job" style={{ display: "flex", alignItems: "center", gap: 3, cursor: "pointer", color: props.enable3dModelMode ? "#e5e7eb" : "#6c727a" }}>
               <input type="checkbox" checked={props.enable3dModelMode} onChange={(e) => props.onToggleInclude("model3d", e.target.checked)} />
               3D
             </label>
@@ -344,6 +352,23 @@ export const FusionTopRibbon: React.FC<Props> = (props) => {
               >
                 🔍 Search (S)
               </button>
+              <button
+                type="button"
+                onClick={props.onOpenShortcutsHelp}
+                title="Keyboard Shortcuts Reference (?)"
+                style={{
+                  background: "#2b2d30",
+                  border: "1px solid #44484e",
+                  borderRadius: 4,
+                  padding: "1px 7px",
+                  color: "#fbbf24",
+                  fontSize: 10,
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                ⌨ ?
+              </button>
             </>
           )}
         </div>
@@ -401,14 +426,14 @@ export const FusionTopRibbon: React.FC<Props> = (props) => {
             <div style={groupCol}>
               <div style={{ display: "flex", gap: 2 }}>
                 <button type="button" title="Create Sketch (K)" onClick={props.onOpenSketchPlanePicker} style={tileBtn(false)}>
-                  <DesignIcon name="vector" size={18} color="#4ade80" />
+                  <DesignIcon name="createSketch" size={20} />
                   <span>Sketch</span>
                 </button>
                 <button type="button" title="Extrude (E)" onClick={() => props.onOpenCreateSolid("extrude", "union")} style={tileBtn(false)}>
                   <DesignIcon name="extrude" size={18} color="#38bdf8" />
                   <span>Extrude</span>
                 </button>
-                <button type="button" title="Revolve" onClick={() => props.onOpenCreateSolid("revolve", "union")} style={tileBtn(false)}>
+                <button type="button" title="Revolve (Shift+R)" onClick={() => props.onOpenCreateSolid("revolve", "union")} style={tileBtn(false)}>
                   <DesignIcon name="revolve" size={18} />
                   <span>Revolve</span>
                 </button>
@@ -416,19 +441,19 @@ export const FusionTopRibbon: React.FC<Props> = (props) => {
                   <DesignIcon name="hole" size={18} />
                   <span>Hole</span>
                 </button>
-                <button type="button" title="Box" onClick={() => props.onOpenCreateSolid("box", "union")} style={tileBtn(false)}>
+                <button type="button" title="Box (B)" onClick={() => props.onOpenCreateSolid("box", "union")} style={tileBtn(false)}>
                   <DesignIcon name="box" size={18} />
                   <span>Box</span>
                 </button>
-                <button type="button" title="Cylinder" onClick={() => props.onOpenCreateSolid("cylinder", "union")} style={tileBtn(false)}>
+                <button type="button" title="Cylinder (Y)" onClick={() => props.onOpenCreateSolid("cylinder", "union")} style={tileBtn(false)}>
                   <DesignIcon name="cylinder" size={18} />
                   <span>Cylinder</span>
                 </button>
-                <button type="button" title="Rectangular Pattern" disabled={!props.hasActiveSolid} onClick={props.onOpenRectPatternDialog} style={tileBtn(false, !props.hasActiveSolid)}>
+                <button type="button" title="Rectangular Pattern (Shift+P)" disabled={!props.hasActiveSolid} onClick={props.onOpenRectPatternDialog} style={tileBtn(false, !props.hasActiveSolid)}>
                   <DesignIcon name="pattern" size={18} />
                   <span>Pattern</span>
                 </button>
-                <button type="button" title="Mirror" disabled={!props.hasActiveSolid} onClick={props.onOpenMirrorDialog} style={tileBtn(false, !props.hasActiveSolid)}>
+                <button type="button" title="Mirror (Shift+M)" disabled={!props.hasActiveSolid} onClick={props.onOpenMirrorDialog} style={tileBtn(false, !props.hasActiveSolid)}>
                   <DesignIcon name="mirrorX" size={18} />
                   <span>Mirror</span>
                 </button>
@@ -436,25 +461,25 @@ export const FusionTopRibbon: React.FC<Props> = (props) => {
               {groupFooterBtn("create", "CREATE")}
               {openMenu === "create" && (
                 <div style={dropdownBox}>
-                  {menuItem("Create Sketch", props.onOpenSketchPlanePicker, "vector", "K")}
+                  {menuItem("Create Sketch", props.onOpenSketchPlanePicker, "createSketch", "K")}
                   {menuItem("Extrude", () => props.onOpenCreateSolid("extrude", "union"), "extrude", "E")}
-                  {menuItem("Revolve", () => props.onOpenCreateSolid("revolve", "union"), "revolve")}
-                  {menuItem("Sweep", () => props.onOpenCreateSolid("sweep", "union"), "pipe")}
-                  {menuItem("Loft", () => props.onOpenCreateSolid("loft", "union"), "extrude")}
+                  {menuItem("Revolve", () => props.onOpenCreateSolid("revolve", "union"), "revolve", "Shift+R")}
+                  {menuItem("Sweep", () => props.onOpenCreateSolid("sweep", "union"), "pipe", "Shift+W")}
+                  {menuItem("Loft", () => props.onOpenCreateSolid("loft", "union"), "extrude", "Shift+L")}
                   {menuItem("Rib", () => props.onOpenCreateSolid("rib", "union"), "box")}
                   {menuItem("Emboss Text (3D)", () => props.onOpenCreateSolid("emboss", "union"), "text")}
                   {menuItem("Hole (Simple / C'bore / C'sink)", () => props.onOpenCreateSolid("hole", "subtract"), "hole", "H")}
                   <div style={{ height: 1, background: "#3c3f44", margin: "3px 0" }} />
-                  {menuItem("Box", () => props.onOpenCreateSolid("box", "union"), "box")}
-                  {menuItem("Cylinder", () => props.onOpenCreateSolid("cylinder", "union"), "cylinder")}
+                  {menuItem("Box", () => props.onOpenCreateSolid("box", "union"), "box", "B")}
+                  {menuItem("Cylinder", () => props.onOpenCreateSolid("cylinder", "union"), "cylinder", "Y")}
                   {menuItem("Sphere", () => props.onOpenCreateSolid("sphere", "union"), "sphere")}
                   {menuItem("Torus", () => props.onOpenCreateSolid("torus", "union"), "torus")}
                   {menuItem("Pipe", () => props.onOpenCreateSolid("pipe", "union"), "pipe")}
                   {menuItem("Wedge", () => props.onOpenCreateSolid("wedge", "union"), "wedge")}
                   <div style={{ height: 1, background: "#3c3f44", margin: "3px 0" }} />
-                  {menuItem("Rectangular Pattern", props.onOpenRectPatternDialog, "pattern", undefined, !props.hasActiveSolid)}
+                  {menuItem("Rectangular Pattern", props.onOpenRectPatternDialog, "pattern", "Shift+P", !props.hasActiveSolid)}
                   {menuItem("Circular Pattern", props.onOpenCircPatternDialog, "pattern", undefined, !props.hasActiveSolid)}
-                  {menuItem("Mirror", props.onOpenMirrorDialog, "mirrorX", undefined, !props.hasActiveSolid)}
+                  {menuItem("Mirror", props.onOpenMirrorDialog, "mirrorX", "Shift+M", !props.hasActiveSolid)}
                   {menuItem("Stock Blank", props.onInsertStockBlank, "stockBlank")}
                 </div>
               )}
@@ -464,46 +489,46 @@ export const FusionTopRibbon: React.FC<Props> = (props) => {
             <div style={groupCol}>
               <div style={{ display: "flex", gap: 2 }}>
                 <button type="button" title="Fillet (F)" disabled={!props.hasActiveSolid} onClick={props.onOpenFilletDialog} style={tileBtn(false, !props.hasActiveSolid)}>
-                  <DesignIcon name="box" size={18} />
+                  <DesignIcon name="solidFillet" size={20} />
                   <span>Fillet</span>
                 </button>
-                <button type="button" title="Chamfer (45°)" disabled={!props.hasActiveSolid} onClick={props.onOpenChamferDialog} style={tileBtn(false, !props.hasActiveSolid)}>
-                  <DesignIcon name="wedge" size={18} />
+                <button type="button" title="Chamfer 45° (Shift+F)" disabled={!props.hasActiveSolid} onClick={props.onOpenChamferDialog} style={tileBtn(false, !props.hasActiveSolid)}>
+                  <DesignIcon name="solidChamfer" size={20} />
                   <span>Chamfer</span>
                 </button>
-                <button type="button" title="Shell" onClick={() => props.onOpenCreateSolid("shell", "union")} style={tileBtn(false)}>
-                  <DesignIcon name="stockBlank" size={18} />
+                <button type="button" title="Shell (Shift+H)" onClick={() => props.onOpenCreateSolid("shell", "union")} style={tileBtn(false)}>
+                  <DesignIcon name="solidShell" size={20} />
                   <span>Shell</span>
                 </button>
-                <button type="button" title="Combine (Join / Cut / Intersect)" disabled={!props.hasActiveSolid} onClick={props.onOpenCombineDialog} style={tileBtn(false, !props.hasActiveSolid)}>
-                  <DesignIcon name="union" size={18} />
+                <button type="button" title="Combine (J)" disabled={!props.hasActiveSolid} onClick={props.onOpenCombineDialog} style={tileBtn(false, !props.hasActiveSolid)}>
+                  <DesignIcon name="union" size={20} />
                   <span>Combine</span>
                 </button>
                 <button type="button" title="Move / Copy (M)" disabled={!props.hasActiveSolid} onClick={props.onOpenMoveCopyDialog} style={tileBtn(false, !props.hasActiveSolid)}>
-                  <DesignIcon name="move" size={18} color="#38bdf8" />
+                  <DesignIcon name="move" size={20} color="#38bdf8" />
                   <span>Move</span>
                 </button>
                 <button type="button" title="Appearance (A)" disabled={!props.hasActiveSolid} onClick={props.onOpenAppearanceDialog} style={tileBtn(false, !props.hasActiveSolid)}>
-                  <span style={{ fontSize: 15 }}>🎨</span>
+                  <DesignIcon name="solidAppear" size={20} />
                   <span>Appear</span>
                 </button>
               </div>
               {groupFooterBtn("modify", "MODIFY")}
               {openMenu === "modify" && (
                 <div style={dropdownBox}>
-                  {menuItem("Fillet (Rounded)", props.onOpenFilletDialog, "box", "F", !props.hasActiveSolid)}
-                  {menuItem("Chamfer (45°)", props.onOpenChamferDialog, "wedge", undefined, !props.hasActiveSolid)}
-                  {menuItem("Shell (Hollow)", () => props.onOpenCreateSolid("shell", "union"), "stockBlank")}
-                  {menuItem("Combine", props.onOpenCombineDialog, "union", undefined, !props.hasActiveSolid)}
+                  {menuItem("Fillet (Rounded)", props.onOpenFilletDialog, "solidFillet", "F", !props.hasActiveSolid)}
+                  {menuItem("Chamfer (45°)", props.onOpenChamferDialog, "solidChamfer", "Shift+F", !props.hasActiveSolid)}
+                  {menuItem("Shell (Hollow)", () => props.onOpenCreateSolid("shell", "union"), "solidShell", "Shift+H")}
+                  {menuItem("Combine", props.onOpenCombineDialog, "union", "J", !props.hasActiveSolid)}
                   {menuItem("Split Body", props.onOpenSplitBodyDialog, "box", undefined, !props.hasActiveSolid)}
-                  {menuItem("Scale", props.onOpenScaleDialog, "box", undefined, !props.hasActiveSolid)}
+                  {menuItem("Scale", props.onOpenScaleDialog, "box", "Shift+K", !props.hasActiveSolid)}
                   {menuItem("Align", props.onOpenAlignDialog, "centerX", undefined, !props.hasActiveSolid)}
                   {menuItem("Move / Copy", props.onOpenMoveCopyDialog, "move", "M", !props.hasActiveSolid)}
                   {menuItem("Snap Active to Floor", props.onSnapActiveToFloor, "stockBlank", undefined, !props.hasActiveSolid)}
                   <div style={{ height: 1, background: "#3c3f44", margin: "3px 0" }} />
-                  {menuItem("Appearance", props.onOpenAppearanceDialog, undefined, "A", !props.hasActiveSolid)}
-                  {menuItem("Change Parameters", props.onOpenParameters, undefined, "fx")}
-                  {menuItem("Delete Selected", props.onDeleteActiveSolid, undefined, "Del", !props.hasActiveSolid)}
+                  {menuItem("Appearance", props.onOpenAppearanceDialog, "solidAppear", "A", !props.hasActiveSolid)}
+                  {menuItem("Change Parameters", props.onOpenParameters, undefined, "Alt+P")}
+                  {menuItem("Delete Selected", props.onDeleteActiveSolid, "sketchDelete", "Del", !props.hasActiveSolid)}
                 </div>
               )}
             </div>
@@ -511,16 +536,16 @@ export const FusionTopRibbon: React.FC<Props> = (props) => {
             {/* CONSTRUCT */}
             <div style={groupCol}>
               <div style={{ display: "flex", gap: 2 }}>
-                <button type="button" title="Offset Construction Plane" onClick={props.onOpenOffsetPlaneDialog} style={tileBtn(false)}>
-                  <span style={{ fontSize: 15, color: "#f59e0b" }}>▱</span>
+                <button type="button" title="Offset Construction Plane (P)" onClick={props.onOpenOffsetPlaneDialog} style={tileBtn(false)}>
+                  <DesignIcon name="constructPlane" size={20} />
                   <span>Plane</span>
                 </button>
               </div>
               {groupFooterBtn("construct", "CONSTRUCT")}
               {openMenu === "construct" && (
                 <div style={dropdownBox}>
-                  {menuItem("Offset Plane", props.onOpenOffsetPlaneDialog)}
-                  {menuItem("Sketch on Plane...", props.onOpenSketchPlanePicker, "vector", "K")}
+                  {menuItem("Offset Plane", props.onOpenOffsetPlaneDialog, "constructPlane", "P")}
+                  {menuItem("Sketch on Plane...", props.onOpenSketchPlanePicker, "createSketch", "K")}
                 </div>
               )}
             </div>
@@ -529,19 +554,19 @@ export const FusionTopRibbon: React.FC<Props> = (props) => {
             <div style={groupCol}>
               <div style={{ display: "flex", gap: 2 }}>
                 <button type="button" title="Measure (I)" onClick={props.onOpenMeasureDialog} style={tileBtn(false)}>
-                  <span style={{ fontSize: 15 }}>📏</span>
+                  <DesignIcon name="inspectMeasure" size={20} />
                   <span>Measure</span>
                 </button>
-                <button type="button" title="Section Analysis" onClick={props.onOpenSectionAnalysisDialog} style={tileBtn(false)}>
-                  <span style={{ fontSize: 15 }}>◧</span>
+                <button type="button" title="Section Analysis (Shift+X)" onClick={props.onOpenSectionAnalysisDialog} style={tileBtn(false)}>
+                  <DesignIcon name="inspectSection" size={20} />
                   <span>Section</span>
                 </button>
               </div>
               {groupFooterBtn("inspect", "INSPECT")}
               {openMenu === "inspect" && (
                 <div style={dropdownBox}>
-                  {menuItem("Measure", props.onOpenMeasureDialog, undefined, "I")}
-                  {menuItem("Section Analysis", props.onOpenSectionAnalysisDialog)}
+                  {menuItem("Measure", props.onOpenMeasureDialog, "inspectMeasure", "I")}
+                  {menuItem("Section Analysis", props.onOpenSectionAnalysisDialog, "inspectSection", "Shift+X")}
                 </div>
               )}
             </div>
@@ -591,8 +616,16 @@ export const FusionTopRibbon: React.FC<Props> = (props) => {
                     }}
                   />
                 </label>
+                <button type="button" title="Export Combined 3D Assembly (.STL)" disabled={!props.hasActiveSolid} onClick={props.onExportAssemblyStl} style={tileBtn(false, !props.hasActiveSolid)}>
+                  <DesignIcon name="navExport" size={18} color="#4ade80" />
+                  <span>Exp STL</span>
+                </button>
+                <button type="button" title="Export Combined 3D Assembly (.3MF)" disabled={!props.hasActiveSolid} onClick={props.onExportAssembly3mf} style={tileBtn(false, !props.hasActiveSolid)}>
+                  <DesignIcon name="navExport" size={18} color="#38bdf8" />
+                  <span>Exp 3MF</span>
+                </button>
               </div>
-              <span style={{ fontSize: 9, fontWeight: 700, color: "#9aa0a6", letterSpacing: "0.07em", marginTop: 2 }}>INSERT</span>
+              <span style={{ fontSize: 9, fontWeight: 700, color: "#9aa0a6", letterSpacing: "0.07em", marginTop: 2 }}>INSERT / EXPORT</span>
             </div>
           </>
         )}
@@ -604,29 +637,33 @@ export const FusionTopRibbon: React.FC<Props> = (props) => {
               <div style={{ display: "flex", gap: 2 }}>
                 {(
                   [
-                    ["select", "Select", "select"],
-                    ["polyline", "Line", "polyline"],
-                    ["rect", "2-Pt Rect", "rect"],
-                    ["centerRect", "Ctr Rect", "rect"],
-                    ["circle", "Circle", "circle"],
-                    ["arc", "Arc", "circle"],
-                    ["spline", "Spline", "polyline"],
-                    ["slot", "Slot", "rect"],
-                    ["polygon", "Polygon", "polygon"],
-                  ] as [SketchToolMode, string, DesignIconName][]
-                ).map(([k, lbl, ic]) => (
-                  <button key={k} type="button" onClick={() => props.onSetSketchTool(k)} style={tileBtn(props.sketchTool === k)}>
-                    <DesignIcon name={ic} size={18} />
+                    ["select", "Select", "select", "Select / Move (V)"],
+                    ["polyline", "Line", "polyline", "Line / Polyline (L)"],
+                    ["rect", "2-Pt Rect", "rect", "2-Point Rectangle (R)"],
+                    ["centerRect", "Ctr Rect", "centerRect", "Center Rectangle (Shift+R)"],
+                    ["circle", "Circle", "circle", "Center-Diameter Circle (C)"],
+                    ["arc", "Arc", "arc", "3-Point Arc (A)"],
+                    ["spline", "Spline", "spline", "Fit-Point Spline (Shift+S)"],
+                    ["slot", "Slot", "slot", "Center-to-Center Slot (U)"],
+                    ["polygon", "Polygon", "polygon", "Polygon (Shift+G)"],
+                  ] as [SketchToolMode, string, DesignIconName, string][]
+                ).map(([k, lbl, ic, tip]) => (
+                  <button key={k} type="button" title={tip} onClick={() => props.onSetSketchTool(k)} style={tileBtn(props.sketchTool === k)}>
+                    <DesignIcon name={ic} size={20} />
                     <span>{lbl}</span>
                   </button>
                 ))}
-                <button type="button" onClick={props.onAddSketchText} style={tileBtn(false)}>
-                  <DesignIcon name="text" size={18} />
+                <button type="button" title="Sketch Text" onClick={props.onAddSketchText} style={tileBtn(false)}>
+                  <DesignIcon name="text" size={20} />
                   <span>Text</span>
                 </button>
                 <button type="button" title="Sketch Dimension (D)" onClick={() => props.onSetSketchTool("dimension")} style={tileBtn(props.sketchTool === "dimension")}>
-                  <span style={{ fontSize: 14, fontWeight: 700 }}>↔</span>
+                  <DesignIcon name="sketchDim" size={20} />
                   <span>Dim (D)</span>
+                </button>
+                <button type="button" title="Measure Distance & Angle (I)" onClick={() => props.onSetSketchTool("measure")} style={tileBtn(props.sketchTool === "measure")}>
+                  <DesignIcon name="inspectMeasure" size={20} />
+                  <span>Measure</span>
                 </button>
               </div>
               <span style={{ fontSize: 9, fontWeight: 700, color: "#9aa0a6", letterSpacing: "0.07em", marginTop: 2 }}>CREATE</span>
@@ -634,29 +671,51 @@ export const FusionTopRibbon: React.FC<Props> = (props) => {
 
             <div style={groupCol}>
               <div style={{ display: "flex", gap: 2 }}>
-                <button type="button" title="Fillet Corner" disabled={!props.hasActiveSketch} onClick={props.onFilletSketchCorner} style={tileBtn(false, !props.hasActiveSketch)}>
-                  <DesignIcon name="box" size={18} />
+                <button type="button" title="Fillet Corner (F)" disabled={!props.hasActiveSketch} onClick={props.onFilletSketchCorner} style={tileBtn(false, !props.hasActiveSketch)}>
+                  <DesignIcon name="sketchFillet" size={20} />
                   <span>Fillet</span>
                 </button>
+                <button type="button" title="45° Corner Chamfer" disabled={!props.hasActiveSketch} onClick={props.onChamferSketchCorner} style={tileBtn(false, !props.hasActiveSketch)}>
+                  <DesignIcon name="solidChamfer" size={20} />
+                  <span>Chamfer</span>
+                </button>
+                <button
+                  type="button"
+                  title="CNC Corner Relief (Cycles Off → Dogbone → T-Bone, auto-sized to active endmill)"
+                  disabled={!props.hasActiveSketch}
+                  onClick={props.onCycleDogboneCorner}
+                  style={tileBtn(Boolean(props.activeDogboneMode && props.activeDogboneMode !== "none"), !props.hasActiveSketch)}
+                >
+                  <DesignIcon name="sketchRelief" size={20} />
+                  <span>{props.activeDogboneMode === "dogbone" ? "Dogbone" : props.activeDogboneMode === "tbone" ? "T-Bone" : "Relief"}</span>
+                </button>
                 <button type="button" title="Trim (T)" onClick={() => props.onSetSketchTool("trim")} style={tileBtn(props.sketchTool === "trim")}>
-                  <span style={{ fontSize: 15 }}>✂</span>
+                  <DesignIcon name="sketchTrim" size={20} />
                   <span>Trim</span>
                 </button>
-                <button type="button" title="Offset (+ / -)" disabled={!props.hasActiveSketch} onClick={props.onOpenSketchOffsetDialog} style={tileBtn(false, !props.hasActiveSketch)}>
-                  <span style={{ fontSize: 15 }}>⧉</span>
+                <button type="button" title="Offset + / - (O)" disabled={!props.hasActiveSketch} onClick={props.onOpenSketchOffsetDialog} style={tileBtn(false, !props.hasActiveSketch)}>
+                  <DesignIcon name="sketchOffset" size={20} />
                   <span>Offset</span>
                 </button>
-                <button type="button" title="Mirror" disabled={!props.hasActiveSketch} onClick={props.onMirrorSketchX} style={tileBtn(false, !props.hasActiveSketch)}>
-                  <DesignIcon name="mirrorX" size={18} />
-                  <span>Mirror</span>
+                <button type="button" title="Mirror Across Y-Axis (Flip Left/Right)" disabled={!props.hasActiveSketch} onClick={props.onMirrorSketchX} style={tileBtn(false, !props.hasActiveSketch)}>
+                  <DesignIcon name="mirrorX" size={20} />
+                  <span>Mir X</span>
+                </button>
+                <button type="button" title="Mirror Across X-Axis (Flip Top/Bottom)" disabled={!props.hasActiveSketch} onClick={props.onMirrorSketchY} style={tileBtn(false, !props.hasActiveSketch)}>
+                  <DesignIcon name="mirrorY" size={20} />
+                  <span>Mir Y</span>
                 </button>
                 <button type="button" title="Center at Origin" disabled={!props.hasActiveSketch} onClick={props.onCenterSketch} style={tileBtn(false, !props.hasActiveSketch)}>
-                  <DesignIcon name="centerX" size={18} />
+                  <DesignIcon name="sketchCenterOrigin" size={20} />
                   <span>Center</span>
+                </button>
+                <button type="button" title="Export Visible Sketch as .DXF" disabled={!props.hasActiveSketch} onClick={props.onExportSketchDxf} style={tileBtn(false, !props.hasActiveSketch)}>
+                  <DesignIcon name="navExport" size={20} color="#4ade80" />
+                  <span>DXF</span>
                 </button>
                 {props.hasActiveSketch && (
                   <button type="button" title="Delete (Del)" onClick={props.onDeleteSketch} style={tileBtn(false, false, "red")}>
-                    <span style={{ fontSize: 15 }}>✕</span>
+                    <DesignIcon name="sketchDelete" size={20} />
                     <span>Delete</span>
                   </button>
                 )}

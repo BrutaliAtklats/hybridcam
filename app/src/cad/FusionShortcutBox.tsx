@@ -37,9 +37,12 @@ export const FusionShortcutBox: React.FC<Props> = ({ open, commands, onClose }) 
   const q = query.trim().toLowerCase();
   const filtered = q
     ? commands.filter(
-        (c) => c.label.toLowerCase().includes(q) || c.category.toLowerCase().includes(q)
+        (c) =>
+          c.label.toLowerCase().includes(q) ||
+          c.category.toLowerCase().includes(q) ||
+          (c.shortcut && c.shortcut.toLowerCase().includes(q))
       )
-    : commands.slice(0, 10);
+    : commands.slice(0, 12);
 
   const clampedIdx = Math.min(selIdx, Math.max(0, filtered.length - 1));
 

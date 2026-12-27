@@ -153,6 +153,27 @@ export const ToolpathIcon: React.FC<{ strategy: StrategyKey; size?: number }> = 
           <path d="M18 6v9m0 0l-2-2m2 2l2-2" stroke="#f87171" />
         </g>
       )}
+      {strategy === "Keyhole" && (
+        <g fill="none" strokeWidth="1.7">
+          <circle cx="18" cy="24" r="5" fill="#1e293b" stroke="#f59e0b" />
+          <path d="M18 19 V9" stroke="#38bdf8" strokeWidth="3.2" strokeLinecap="round" />
+          <path d="M18 24 V9" stroke="#f8fafc" strokeWidth="1.2" strokeDasharray="2 2" />
+        </g>
+      )}
+      {strategy === "Surfacing" && (
+        <g fill="none" strokeWidth="1.6">
+          <rect x="4" y="6" width="28" height="24" rx="2" fill="#1e293b" stroke="#475569" strokeWidth="1" />
+          <path d="M7 10 H29 V15 H7 V20 H29 V25 H7" stroke="#38bdf8" />
+        </g>
+      )}
+      {strategy === "Fluted" && (
+        <g fill="none" strokeWidth="1.5">
+          <path d="M6 9 Q18 14 30 9" stroke="#38bdf8" />
+          <path d="M6 16 Q18 21 30 16" stroke="#7dd3fc" />
+          <path d="M6 23 Q18 28 30 23" stroke="#38bdf8" />
+          <path d="M6 29 Q18 32 30 29" stroke="#64748b" />
+        </g>
+      )}
     </svg>
   );
 };
@@ -180,4 +201,7 @@ export const STRATEGY_DESCRIPTIONS: Record<StrategyKey, string> = {
   Spiral3D: "Continuous center-outward Archimedes spiral over your 3D relief with minimal retracts and circular grain finish.",
   Pencil3D: "Detects concave valleys and inside creases via curvature and cleans up only those tight corners.",
   Drilling: "Peck-drills vector circles and 3D Hole features with configurable depth and safe retracts.",
+  Keyhole: "Safe wall-hang keyhole slot: plunges at entry, feeds slot, returns to entry hole at depth, then retracts safely.",
+  Surfacing: "Flattens spoilboards or live-edge slabs with uniform raster/spiral passes using a wide surfacing bit.",
+  Fluted: "Carves ramped decorative flutes, reeds, and waves with a ballnose or V-bit along open vector strokes.",
 };

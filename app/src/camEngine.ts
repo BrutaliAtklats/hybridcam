@@ -28,7 +28,10 @@ export type StrategyKey =
   | "SteepShallow3D"
   | "Spiral3D"
   | "Pencil3D"
-  | "Drilling";
+  | "Drilling"
+  | "Keyhole"
+  | "Surfacing"
+  | "Fluted";
 
 export interface JobConfig {
   name: string;
@@ -103,6 +106,8 @@ const BASE_TOOLS: Array<{
 
   { number: 18, name: "20° Engraving Bit (0.2mm Tip)", sizeLabel: "20° (0.2 mm)", category: "Engraving", diameterMm: 0.2, baseFeed: 1200, baseStepover: 15, stepdownRatio: 1.0 },
   { number: 19, name: '1" (25.4mm) Spoilboard Surfacing', sizeLabel: '1" (25.4 mm)', category: "Surfacing", diameterMm: 25.4, baseFeed: 3600, baseStepover: 45, stepdownRatio: 0.08 },
+  { number: 20, name: '1.5" (38.1mm) Slab Flattening Flycutter', sizeLabel: '1.5" (38.1 mm)', category: "Surfacing", diameterMm: 38.1, baseFeed: 4200, baseStepover: 45, stepdownRatio: 0.06 },
+  { number: 21, name: '3/8" (9.53mm) Keyhole / T-Slot Bit', sizeLabel: '3/8" Keyhole', category: "Flat", diameterMm: 9.525, baseFeed: 900, baseStepover: 40, stepdownRatio: 1.0 },
 ];
 
 export function getToolsForMaterial(material: MaterialKey): ToolPreset[] {
@@ -196,6 +201,46 @@ export function generatePreviewToolpath(
       }
       const endX = forward ? x1 : x0;
       pts.push({ x: endX, y, z: safeZ, rapid: true });
+    }
+  } else if (strategy === "Keyhole") {
+    const slotLen = Math.min(25, Math.max(12, job.depthMm * 0.15));
+    const zCut = topZ - Math.min(job.thicknessMm * 0.6, 9.5);
+    pts.push({ x: 0, y: -slotLen * 0.5, z: safeZ, rapid: true });
+    pts.push({ x: 0, y: -slotLen * 0.5, z: zCut, rapid: false });
+    pts.push({ x: 0, y: slotLen * 0.5, z: zCut, rapid: false });
+    pts.push({ x: 0, y: -slotLen * 0.5, z: zCut, rapid: false });
+    pts.push({ x: 0, y: -slotLen * 0.5, z: safeZ, rapid: true });
+  } else if (strategy === "Surfacing") {
+    const stepY = Math.max(2, tool.diameterMm * (tool.stepoverPct / 100));
+    const zCut = topZ - Math.min(job.thicknessMm * 0.5, Math.max(0.2, tool.stepdownMm));
+    let row = 0;
+    for (let y = y0; y <= y1 + 1e-3; y += stepY, row++) {
+      const forward = row % 2 === 0;
+      const sx = forward ? x0 : x1;
+      const ex = forward ? x1 : x0;
+      if (row === 0) {
+        pts.push({ x: sx, y, z: safeZ, rapid: true });
+        pts.push({ x: sx, y, z: zCut, rapid: false });
+      } else {
+        pts.push({ x: sx, y, z: zCut, rapid: false });
+      }
+      pts.push({ x: ex, y, z: zCut, rapid: false });
+    }
+    const last = pts[pts.length - 1];
+    if (last) pts.push({ x: last.x, y: last.y, z: safeZ, rapid: true });
+  } else if (strategy === "Fluted") {
+    const lines = 12;
+    for (let i = 0; i < lines; i++) {
+      const y = y0 + ((y1 - y0) * i) / Math.max(1, lines - 1);
+      pts.push({ x: x0, y, z: safeZ, rapid: true });
+      const steps = 20;
+      for (let s = 0; s <= steps; s++) {
+        const t = s / steps;
+        const x = x0 + (x1 - x0) * t;
+        const depth = Math.sin(t * Math.PI) * Math.min(4, job.thicknessMm * 0.4);
+        pts.push({ x, y, z: topZ - depth, rapid: false });
+      }
+      pts.push({ x: x1, y, z: safeZ, rapid: true });
     }
   } else {
     // 3D Relief Roughing / Finishing raster

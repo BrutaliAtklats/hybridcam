@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { evalParamExpr } from "./parametricCad";
-import { shapeToPolylineMm, VectorShape } from "./vectorSketch";
+import { isClosedSketchShape, shapeToPolylineMm, VectorShape } from "./vectorSketch";
 
 export type SolidPrimitiveKind =
   | "box"
@@ -53,6 +53,22 @@ export interface SolidModelNode {
   colorHex?: string;
   sketchId?: string;
   sketchId2?: string;
+  /** Exact 2D profile (local mm centered at node xMm,yMm) captured from an intersected/split sketch region */
+  customProfile?: {
+    outer: [number, number][];
+    holes?: [number, number][][];
+  };
+  /** Multiple 2D profiles (local mm centered at node xMm,yMm) captured from Shift+Click multi-region Extrude */
+  customProfiles?: Array<{
+    outer: [number, number][];
+    holes?: [number, number][][];
+  }>;
+  /** Axis for Sketch Revolve ("Y" spins around vertical axis; "X" spins around horizontal axis) */
+  revolveAxis?: "Y" | "X";
+  /** Sketch plane orientation for Extrude: XY (vertical Z), XZ (horizontal Y), YZ (horizontal X) */
+  sketchPlane?: "XY" | "XZ" | "YZ";
+  /** Target body ID hollowed out by Shell */
+  shellTargetId?: string;
   taperDeg?: number;
   revolveDeg?: number;
   wallThicknessMm?: number;
@@ -358,7 +374,30 @@ function csgBoolean(aGeom: THREE.BufferGeometry, bGeom: THREE.BufferGeometry, op
 
 // ---------- 3D Primitives, Sketch Extrude & Revolve ----------
 
-export function buildPrimitiveGeometry(node: SolidModelNode, sketches: VectorShape[]): THREE.BufferGeometry {
+function mergeNonIndexedGeos(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const nonIdx = geos.map((g) => (g.index ? g.toNonIndexed() : g));
+  let totalVerts = 0;
+  for (const g of nonIdx) totalVerts += g.attributes.position.count;
+  const pos = new Float32Array(totalVerts * 3);
+  let offset = 0;
+  for (let i = 0; i < nonIdx.length; i++) {
+    const g = nonIdx[i];
+    const arr = g.attributes.position.array as Float32Array;
+    pos.set(arr, offset);
+    offset += arr.length;
+    if (g !== geos[i]) g.dispose();
+  }
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  merged.computeVertexNormals();
+  return merged;
+}
+
+export function buildPrimitiveGeometry(
+  node: SolidModelNode,
+  sketches: VectorShape[],
+  allNodes: SolidModelNode[] = []
+): THREE.BufferGeometry {
   const w = Math.max(1, node.widthMm * (node.scaleX ?? 1));
   const d = Math.max(1, node.depthMm * (node.scaleY ?? 1));
   const h = Math.max(0.5, node.heightMm * (node.scaleZ ?? 1));
@@ -427,11 +466,37 @@ export function buildPrimitiveGeometry(node: SolidModelNode, sketches: VectorSha
     }
     if (Math.abs(d - w) > 0.1) geo.scale(1, d / w, 1);
   } else if (node.kind === "cylinder") {
-    const rBot = w * 0.5;
+    const rBot = Math.max(0.5, w * 0.5);
     const taper = node.taperDeg || 0;
     const rTop = Math.max(0.2, rBot - Math.tan((taper * Math.PI) / 180) * h);
-    geo = new THREE.CylinderGeometry(rTop, rBot, h, 64);
-    geo.rotateX(Math.PI / 2);
+    if (bev > 0.05) {
+      const b = Math.min(bev, Math.min(rBot, rTop) * 0.45, h * 0.42);
+      const lathePts: THREE.Vector2[] = [];
+      lathePts.push(new THREE.Vector2(0.001, -h * 0.5));
+      if (node.bevelStyle === "chamfer") {
+        lathePts.push(new THREE.Vector2(Math.max(0.05, rBot - b), -h * 0.5));
+        lathePts.push(new THREE.Vector2(rBot, -h * 0.5 + b));
+        lathePts.push(new THREE.Vector2(rTop, h * 0.5 - b));
+        lathePts.push(new THREE.Vector2(Math.max(0.05, rTop - b), h * 0.5));
+      } else {
+        // Smooth rounded quarter-circle fillet at bottom & top rims
+        const arcSteps = 6;
+        for (let i = 0; i <= arcSteps; i++) {
+          const a = -Math.PI * 0.5 + (i / arcSteps) * (Math.PI * 0.5);
+          lathePts.push(new THREE.Vector2(Math.max(0.05, rBot - b + Math.cos(a) * b), -h * 0.5 + b + Math.sin(a) * b));
+        }
+        for (let i = 0; i <= arcSteps; i++) {
+          const a = (i / arcSteps) * (Math.PI * 0.5);
+          lathePts.push(new THREE.Vector2(Math.max(0.05, rTop - b + Math.cos(a) * b), h * 0.5 - b + Math.sin(a) * b));
+        }
+      }
+      lathePts.push(new THREE.Vector2(0.001, h * 0.5));
+      geo = new THREE.LatheGeometry(lathePts, 64);
+      geo.rotateX(Math.PI / 2);
+    } else {
+      geo = new THREE.CylinderGeometry(rTop, rBot, h, 64);
+      geo.rotateX(Math.PI / 2);
+    }
     if (Math.abs(d - w) > 0.1) geo.scale(1, d / w, 1);
   } else if (node.kind === "emboss") {
     geo = buildBlockTextGeometry(node.embossText || "HYBRIDCAM", w, d, h);
@@ -465,7 +530,7 @@ export function buildPrimitiveGeometry(node: SolidModelNode, sketches: VectorSha
       bevelEnabled: bev > 0.05,
       bevelThickness: Math.min(bev, wall * 0.35),
       bevelSize: Math.min(bev, wall * 0.35),
-      bevelSegments: 3,
+      bevelSegments: bevSegs,
       curveSegments: 64,
     });
     geo.center();
@@ -494,35 +559,145 @@ export function buildPrimitiveGeometry(node: SolidModelNode, sketches: VectorSha
   } else if (node.kind === "extrude") {
     const sk = sketches.find((s) => s.id === node.sketchId) ?? sketches[0];
     const pts = sk ? shapeToPolylineMm(sk) : [];
-    const shape = new THREE.Shape();
-    if (pts.length >= 3) {
-      const cx = sk.xMm;
-      const cy = sk.yMm;
-      shape.moveTo(pts[0][0] - cx, pts[0][1] - cy);
-      for (let i = 1; i < pts.length; i++) shape.lineTo(pts[i][0] - cx, pts[i][1] - cy);
-      shape.closePath();
-    } else {
-      shape.moveTo(-w * 0.5, -d * 0.5);
-      shape.lineTo(w * 0.5, -d * 0.5);
-      shape.lineTo(w * 0.5, d * 0.5);
-      shape.lineTo(-w * 0.5, d * 0.5);
-      shape.closePath();
-    }
     const totalH =
       node.extrudeDir === "symmetric"
         ? h * 2
         : node.extrudeDir === "twoSides"
         ? h + Math.max(0.5, node.heightMm2 ?? h * 0.5)
         : h;
-    geo = new THREE.ExtrudeGeometry(shape, {
-      depth: totalH,
-      bevelEnabled: bev > 0.05,
-      bevelThickness: bev,
-      bevelSize: bev,
-      bevelSegments: bevSegs,
-      steps: Math.abs(node.taperDeg || 0) > 0.1 ? 4 : 1,
-    });
-    geo.translate(0, 0, -totalH * 0.5);
+    const effBev = bev > 0.05 ? Math.min(bev, w * 0.25, d * 0.25, totalH * 0.45) : 0;
+
+    // Inset outer 2D polygon when beveled so finished filleted/chamfered part holds exact target outer dimensions!
+    const insetLoop = (loop: [number, number][], insetMm: number): [number, number][] => {
+      if (Math.abs(insetMm) < 1e-3 || loop.length < 3) return loop;
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (const [px, py] of loop) {
+        if (px < minX) minX = px;
+        if (px > maxX) maxX = px;
+        if (py < minY) minY = py;
+        if (py > maxY) maxY = py;
+      }
+      const spanX = Math.max(1e-3, maxX - minX);
+      const spanY = Math.max(1e-3, maxY - minY);
+      const cxL = (minX + maxX) * 0.5;
+      const cyL = (minY + maxY) * 0.5;
+      const sx = Math.max(0.15, (spanX - insetMm * 2) / spanX);
+      const sy = Math.max(0.15, (spanY - insetMm * 2) / spanY);
+      return loop.map(([px, py]) => [cxL + (px - cxL) * sx, cyL + (py - cyL) * sy]);
+    };
+
+    const pointInPoly = (x: number, y: number, poly: [number, number][]): boolean => {
+      let inside = false;
+      for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+        const xi = poly[i][0], yi = poly[i][1];
+        const xj = poly[j][0], yj = poly[j][1];
+        const intersect = yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi + 1e-12) + xi;
+        if (intersect) inside = !inside;
+      }
+      return inside;
+    };
+
+    const hasCustomProfile = Boolean(node.customProfile && node.customProfile.outer.length >= 3);
+    const rawOuter: [number, number][] = hasCustomProfile
+      ? node.customProfile!.outer
+      : pts.length >= 3 && sk
+      ? pts.map(([px, py]) => [px - sk.xMm, py - sk.yMm])
+      : [[-w * 0.5, -d * 0.5], [w * 0.5, -d * 0.5], [w * 0.5, d * 0.5], [-w * 0.5, d * 0.5]];
+    const outerLoop = insetLoop(rawOuter, effBev);
+
+    const shape = new THREE.Shape();
+    shape.moveTo(outerLoop[0][0], outerLoop[0][1]);
+    for (let i = 1; i < outerLoop.length; i++) shape.lineTo(outerLoop[i][0], outerLoop[i][1]);
+    shape.closePath();
+
+    if (hasCustomProfile && node.customProfile!.holes && node.customProfile!.holes.length > 0) {
+      // Exact holes captured from the planar sketch region (e.g. outer frame minus inner square!)
+      for (const hPts of node.customProfile!.holes) {
+        if (hPts.length < 3) continue;
+        const holeLoop = insetLoop(hPts, -effBev);
+        const holePath = new THREE.Path();
+        holePath.moveTo(holeLoop[0][0], holeLoop[0][1]);
+        for (let i = 1; i < holeLoop.length; i++) holePath.lineTo(holeLoop[i][0], holeLoop[i][1]);
+        holePath.closePath();
+        shape.holes.push(holePath);
+      }
+    } else if (!hasCustomProfile && sk && rawOuter.length >= 3) {
+      // Automatic Nested Holes: punch any smaller closed sketches enclosed inside this profile on the same plane!
+      const skZ = sk.sketchZMm ?? 0;
+      const outerArea = sk.widthMm * sk.heightMm;
+      for (const other of sketches) {
+        if (other.id === sk.id || !other.visible || !isClosedSketchShape(other)) continue;
+        if (Math.abs((other.sketchZMm ?? 0) - skZ) > 0.6) continue;
+        if (other.widthMm * other.heightMm >= outerArea * 0.95) continue;
+        const otherPtsWorld = shapeToPolylineMm(other);
+        if (otherPtsWorld.length < 3) continue;
+        const otherLocal: [number, number][] = otherPtsWorld.map(([px, py]) => [px - sk.xMm, py - sk.yMm]);
+        const cxRel = other.xMm - sk.xMm;
+        const cyRel = other.yMm - sk.yMm;
+        if (pointInPoly(cxRel, cyRel, rawOuter) && otherLocal.every(([px, py]) => pointInPoly(px, py, rawOuter))) {
+          const holeLoop = insetLoop(otherLocal, -effBev);
+          const holePath = new THREE.Path();
+          holePath.moveTo(holeLoop[0][0], holeLoop[0][1]);
+          for (let i = 1; i < holeLoop.length; i++) holePath.lineTo(holeLoop[i][0], holeLoop[i][1]);
+          holePath.closePath();
+          shape.holes.push(holePath);
+        }
+      }
+    }
+
+    const coreDepth = Math.max(0.1, totalH - effBev * 2);
+    const hasMultiProfiles = Boolean(node.customProfiles && node.customProfiles.length > 0);
+    if (hasMultiProfiles) {
+      const parts: THREE.BufferGeometry[] = [];
+      for (const prof of node.customProfiles!) {
+        if (prof.outer.length < 3) continue;
+        const pOuter = insetLoop(prof.outer, effBev);
+        const s2 = new THREE.Shape();
+        s2.moveTo(pOuter[0][0], pOuter[0][1]);
+        for (let i = 1; i < pOuter.length; i++) s2.lineTo(pOuter[i][0], pOuter[i][1]);
+        s2.closePath();
+        for (const hPts of prof.holes ?? []) {
+          if (hPts.length < 3) continue;
+          const hLoop = insetLoop(hPts, -effBev);
+          const hp = new THREE.Path();
+          hp.moveTo(hLoop[0][0], hLoop[0][1]);
+          for (let i = 1; i < hLoop.length; i++) hp.lineTo(hLoop[i][0], hLoop[i][1]);
+          hp.closePath();
+          s2.holes.push(hp);
+        }
+        parts.push(
+          new THREE.ExtrudeGeometry(s2, {
+            depth: coreDepth,
+            bevelEnabled: effBev > 0.05,
+            bevelThickness: effBev,
+            bevelSize: effBev,
+            bevelSegments: bevSegs,
+            steps: Math.abs(node.taperDeg || 0) > 0.1 ? 4 : 1,
+          })
+        );
+      }
+      geo = parts.length > 0 ? mergeNonIndexedGeos(parts) : new THREE.BoxGeometry(w, d, totalH);
+      for (const p of parts) p.dispose();
+    } else {
+      geo = new THREE.ExtrudeGeometry(shape, {
+        depth: coreDepth,
+        bevelEnabled: effBev > 0.05,
+        bevelThickness: effBev,
+        bevelSize: effBev,
+        bevelSegments: bevSegs,
+        steps: Math.abs(node.taperDeg || 0) > 0.1 ? 4 : 1,
+      });
+    }
+    geo.translate(0, 0, -coreDepth * 0.5);
+    // Respect user W (X) / D (Y) edits in the Extrude dialog by scaling the extruded profile proportionally!
+    geo.computeBoundingBox();
+    if (geo.boundingBox) {
+      const spanX = geo.boundingBox.max.x - geo.boundingBox.min.x;
+      const spanY = geo.boundingBox.max.y - geo.boundingBox.min.y;
+      if (spanX > 0.5 && spanY > 0.5 && (Math.abs(w - spanX) > 0.35 || Math.abs(d - spanY) > 0.35)) {
+        geo.scale(w / spanX, d / spanY, 1);
+      }
+    }
     const taper = node.taperDeg || 0;
     if (Math.abs(taper) > 0.1) {
       const tanA = Math.tan((taper * Math.PI) / 180);
@@ -530,13 +705,20 @@ export function buildPrimitiveGeometry(node: SolidModelNode, sketches: VectorSha
       const maxR = Math.max(1, Math.max(w, d) * 0.5);
       for (let i = 0; i < posAttr.count; i++) {
         const z = posAttr.getZ(i);
-        const t = (z + h * 0.5) / Math.max(0.01, h);
-        const scale = Math.max(0.08, 1 - (t * h * tanA) / maxR);
+        const t = (z + totalH * 0.5) / Math.max(0.01, totalH);
+        const scale = Math.max(0.08, 1 - (t * totalH * tanA) / maxR);
         posAttr.setX(i, posAttr.getX(i) * scale);
         posAttr.setY(i, posAttr.getY(i) * scale);
       }
       posAttr.needsUpdate = true;
       geo.computeVertexNormals();
+    }
+    // Orient XZ (Front) and YZ (Right) vertical sketch extrusions along their exact world normal!
+    if (node.sketchPlane === "XZ") {
+      geo.rotateX(Math.PI / 2);
+    } else if (node.sketchPlane === "YZ") {
+      geo.rotateX(Math.PI / 2);
+      geo.rotateZ(Math.PI / 2);
     }
   } else if (node.kind === "loft") {
     // Smooth multi-section loft between bottom profile and top profile
@@ -625,27 +807,101 @@ export function buildPrimitiveGeometry(node: SolidModelNode, sketches: VectorSha
     geo = new THREE.TubeGeometry(curve, 64, radius, 24, false);
     geo.center();
   } else if (node.kind === "shell") {
-    // Hollow open-top enclosure with exact wallThicknessMm
-    const wall = Math.max(0.8, Math.min(node.wallThicknessMm ?? 3, w * 0.4, d * 0.4, h * 0.45));
-    const outer = new THREE.BoxGeometry(w, d, h);
-    const inner = new THREE.BoxGeometry(Math.max(0.5, w - wall * 2), Math.max(0.5, d - wall * 2), Math.max(0.5, h));
-    inner.translate(0, 0, wall);
-    geo = csgBoolean(outer, inner, "subtract");
-    outer.dispose();
-    inner.dispose();
-  } else {
-    // Revolve (dome/vase profile with configurable revolveDeg)
-    const lathePts: THREE.Vector2[] = [];
-    const rMax = w * 0.5;
-    for (let i = 0; i <= 24; i++) {
-      const t = i / 24;
-      const rx = Math.sin(t * Math.PI) * rMax;
-      const zy = (t - 0.5) * h;
-      lathePts.push(new THREE.Vector2(Math.max(0.01, rx), zy));
+    // True Body-Driven Shell: hollows out the selected target body (Cylinder, Extruded Sketch, or Box) with exact wallThicknessMm!
+    const wall = Math.max(0.8, Math.min(node.wallThicknessMm ?? 3, w * 0.42, d * 0.42, h * 0.46));
+    const targetBody = node.shellTargetId ? allNodes.find((n) => n.id === node.shellTargetId) : undefined;
+    if (targetBody?.kind === "cylinder") {
+      const rOut = Math.max(1, w * 0.5);
+      const rIn = Math.max(0.5, rOut - wall);
+      const outer = new THREE.CylinderGeometry(rOut, rOut, h, 48);
+      outer.rotateX(Math.PI / 2);
+      const inner = new THREE.CylinderGeometry(rIn, rIn, h, 48);
+      inner.rotateX(Math.PI / 2);
+      inner.translate(0, 0, wall);
+      geo = csgBoolean(outer, inner, "subtract");
+      outer.dispose();
+      inner.dispose();
+    } else if (targetBody?.kind === "extrude" && (targetBody.sketchId || targetBody.customProfile)) {
+      const sk = targetBody.sketchId ? sketches.find((s) => s.id === targetBody.sketchId) : undefined;
+      const rawPts: [number, number][] =
+        targetBody.customProfile?.outer ??
+        (sk ? shapeToPolylineMm(sk).map(([px, py]): [number, number] => [px - sk.xMm, py - sk.yMm]) : []);
+      if (rawPts.length >= 3) {
+        const makeLoopShape = (pts2d: [number, number][]) => {
+          const s2 = new THREE.Shape();
+          s2.moveTo(pts2d[0][0], pts2d[0][1]);
+          for (let i = 1; i < pts2d.length; i++) s2.lineTo(pts2d[i][0], pts2d[i][1]);
+          s2.closePath();
+          return s2;
+        };
+        const scaleX = Math.max(0.15, (w - wall * 2) / Math.max(1, w));
+        const scaleY = Math.max(0.15, (d - wall * 2) / Math.max(1, d));
+        const innerPts: [number, number][] = rawPts.map(([px, py]) => [px * scaleX, py * scaleY]);
+        const outer = new THREE.ExtrudeGeometry(makeLoopShape(rawPts), { depth: h, bevelEnabled: false });
+        outer.translate(0, 0, -h * 0.5);
+        const inner = new THREE.ExtrudeGeometry(makeLoopShape(innerPts), { depth: h, bevelEnabled: false });
+        inner.translate(0, 0, -h * 0.5 + wall);
+        geo = csgBoolean(outer, inner, "subtract");
+        outer.dispose();
+        inner.dispose();
+      } else {
+        const outer = new THREE.BoxGeometry(w, d, h);
+        const inner = new THREE.BoxGeometry(Math.max(0.5, w - wall * 2), Math.max(0.5, d - wall * 2), Math.max(0.5, h));
+        inner.translate(0, 0, wall);
+        geo = csgBoolean(outer, inner, "subtract");
+        outer.dispose();
+        inner.dispose();
+      }
+    } else {
+      const outer = new THREE.BoxGeometry(w, d, h);
+      const inner = new THREE.BoxGeometry(Math.max(0.5, w - wall * 2), Math.max(0.5, d - wall * 2), Math.max(0.5, h));
+      inner.translate(0, 0, wall);
+      geo = csgBoolean(outer, inner, "subtract");
+      outer.dispose();
+      inner.dispose();
     }
+  } else {
+    // True Sketch-Driven Revolve (spins selected 2D sketch profile around Y or X axis, falling back to dome if no sketch!)
+    const sk = node.sketchId ? sketches.find((s) => s.id === node.sketchId) : undefined;
+    const pts2d = sk ? shapeToPolylineMm(sk) : [];
     const phiLen = (Math.max(15, Math.min(360, node.revolveDeg ?? 360)) * Math.PI) / 180;
-    geo = new THREE.LatheGeometry(lathePts, 64, 0, phiLen);
-    geo.rotateX(Math.PI / 2);
+    const axis = node.revolveAxis ?? "Y";
+    const lathePts: THREE.Vector2[] = [];
+    if (sk && pts2d.length >= 2) {
+      let minX = Infinity, minY = Infinity;
+      for (const [px, py] of pts2d) {
+        if (px < minX) minX = px;
+        if (py < minY) minY = py;
+      }
+      for (const [px, py] of pts2d) {
+        if (axis === "X") {
+          const r = Math.max(0.1, py - minY + 0.1);
+          const ax = px - sk.xMm;
+          lathePts.push(new THREE.Vector2(r, ax));
+        } else {
+          const r = Math.max(0.1, px - minX + 0.1);
+          const ax = py - sk.yMm;
+          lathePts.push(new THREE.Vector2(r, ax));
+        }
+      }
+      if (isClosedSketchShape(sk) && lathePts.length >= 3) {
+        lathePts.push(lathePts[0].clone());
+      }
+      geo = new THREE.LatheGeometry(lathePts, 64, 0, phiLen);
+      if (axis === "X") geo.rotateZ(-Math.PI / 2);
+      else geo.rotateX(Math.PI / 2);
+      geo.center();
+    } else {
+      const rMax = w * 0.5;
+      for (let i = 0; i <= 24; i++) {
+        const t = i / 24;
+        const rx = Math.sin(t * Math.PI) * rMax;
+        const zy = (t - 0.5) * h;
+        lathePts.push(new THREE.Vector2(Math.max(0.01, rx), zy));
+      }
+      geo = new THREE.LatheGeometry(lathePts, 64, 0, phiLen);
+      geo.rotateX(Math.PI / 2);
+    }
   }
 
   const m = new THREE.Matrix4();
@@ -668,9 +924,9 @@ export function evaluateSolidCsgStack(nodes: SolidModelNode[], sketches: VectorS
   const visible = nodes.filter((n) => n.visible && !n.suppressed);
   if (visible.length === 0) return null;
 
-  let acc = buildPrimitiveGeometry(visible[0], sketches);
+  let acc = buildPrimitiveGeometry(visible[0], sketches, nodes);
   for (let i = 1; i < visible.length; i++) {
-    const nextGeo = buildPrimitiveGeometry(visible[i], sketches);
+    const nextGeo = buildPrimitiveGeometry(visible[i], sketches, nodes);
     const merged = csgBoolean(acc, nextGeo, visible[i].boolOp);
     acc.dispose();
     nextGeo.dispose();
@@ -678,6 +934,89 @@ export function evaluateSolidCsgStack(nodes: SolidModelNode[], sketches: VectorS
   }
   acc.computeVertexNormals();
   return acc;
+}
+
+/**
+ * True 3D CSG Split Body: slices ANY solid (extruded sketch, cylinder, sphere, box, revolve, STL)
+ * cleanly along an X, Y, or Z plane into two watertight half-mesh definitions.
+ */
+export function splitSolidGeometry(
+  node: SolidModelNode,
+  sketches: VectorShape[],
+  allNodes: SolidModelNode[],
+  axis: "X" | "Y" | "Z",
+  splitPosMm: number
+): [
+  { positions: number[]; xMm: number; yMm: number; zMm: number; widthMm: number; depthMm: number; heightMm: number } | null,
+  { positions: number[]; xMm: number; yMm: number; zMm: number; widthMm: number; depthMm: number; heightMm: number } | null
+] {
+  const fullGeo = buildPrimitiveGeometry(node, sketches, allNodes);
+  fullGeo.computeBoundingBox();
+  const bb = fullGeo.boundingBox;
+  if (!bb) {
+    fullGeo.dispose();
+    return [null, null];
+  }
+  const pad = Math.max(bb.max.x - bb.min.x, bb.max.y - bb.min.y, bb.max.z - bb.min.z, 100) * 3;
+  const cx = (bb.min.x + bb.max.x) * 0.5;
+  const cy = (bb.min.y + bb.max.y) * 0.5;
+  const cz = (bb.min.z + bb.max.z) * 0.5;
+
+  const boxNeg = new THREE.BoxGeometry(pad, pad, pad);
+  const boxPos = new THREE.BoxGeometry(pad, pad, pad);
+  if (axis === "X") {
+    boxNeg.translate(splitPosMm - pad * 0.5, cy, cz);
+    boxPos.translate(splitPosMm + pad * 0.5, cy, cz);
+  } else if (axis === "Y") {
+    boxNeg.translate(cx, splitPosMm - pad * 0.5, cz);
+    boxPos.translate(cx, splitPosMm + pad * 0.5, cz);
+  } else {
+    boxNeg.translate(cx, cy, splitPosMm - pad * 0.5);
+    boxPos.translate(cx, cy, splitPosMm + pad * 0.5);
+  }
+
+  const extractHalf = (halfBox: THREE.BufferGeometry) => {
+    const sliced = csgBoolean(fullGeo, halfBox, "intersect");
+    const nonIdx = sliced.index ? sliced.toNonIndexed() : sliced;
+    const posAttr = nonIdx.attributes.position as THREE.BufferAttribute | undefined;
+    if (!posAttr || posAttr.count < 9) {
+      sliced.dispose();
+      if (nonIdx !== sliced) nonIdx.dispose();
+      return null;
+    }
+    nonIdx.computeBoundingBox();
+    const hbb = nonIdx.boundingBox!;
+    const hx = (hbb.min.x + hbb.max.x) * 0.5;
+    const hy = (hbb.min.y + hbb.max.y) * 0.5;
+    const hz = (hbb.min.z + hbb.max.z) * 0.5;
+    const hw = Math.max(0.5, hbb.max.x - hbb.min.x);
+    const hd = Math.max(0.5, hbb.max.y - hbb.min.y);
+    const hh = Math.max(0.5, hbb.max.z - hbb.min.z);
+    const arr: number[] = new Array(posAttr.count * 3);
+    for (let i = 0; i < posAttr.count; i++) {
+      arr[i * 3] = posAttr.getX(i) - hx;
+      arr[i * 3 + 1] = posAttr.getY(i) - hy;
+      arr[i * 3 + 2] = posAttr.getZ(i) - hz;
+    }
+    sliced.dispose();
+    if (nonIdx !== sliced) nonIdx.dispose();
+    return {
+      positions: arr,
+      xMm: Number(hx.toFixed(2)),
+      yMm: Number(hy.toFixed(2)),
+      zMm: Number(hz.toFixed(2)),
+      widthMm: Number(hw.toFixed(2)),
+      depthMm: Number(hd.toFixed(2)),
+      heightMm: Number(hh.toFixed(2)),
+    };
+  };
+
+  const resA = extractHalf(boxNeg);
+  const resB = extractHalf(boxPos);
+  boxNeg.dispose();
+  boxPos.dispose();
+  fullGeo.dispose();
+  return [resA, resB];
 }
 
 /**
@@ -744,82 +1083,119 @@ export function sampleSolidToHeightfield(
   return out;
 }
 
-const FONT_5X7: Record<string, string[]> = {
-  A: ["01110", "10001", "10001", "11111", "10001", "10001", "10001"],
-  B: ["11110", "10001", "10001", "11110", "10001", "10001", "11110"],
-  C: ["01110", "10001", "10000", "10000", "10000", "10001", "01110"],
-  D: ["11110", "10001", "10001", "10001", "10001", "10001", "11110"],
-  E: ["11111", "10000", "10000", "11110", "10000", "10000", "11111"],
-  F: ["11111", "10000", "10000", "11110", "10000", "10000", "10000"],
-  G: ["01110", "10001", "10000", "10111", "10001", "10001", "01110"],
-  H: ["10001", "10001", "10001", "11111", "10001", "10001", "10001"],
-  I: ["11111", "00100", "00100", "00100", "00100", "00100", "11111"],
-  J: ["00111", "00010", "00010", "00010", "10010", "10010", "01100"],
-  K: ["10001", "10010", "10100", "11000", "10100", "10010", "10001"],
-  L: ["10000", "10000", "10000", "10000", "10000", "10000", "11111"],
-  M: ["10001", "11011", "10101", "10101", "10001", "10001", "10001"],
-  N: ["10001", "11001", "10101", "10011", "10001", "10001", "10001"],
-  O: ["01110", "10001", "10001", "10001", "10001", "10001", "01110"],
-  P: ["11110", "10001", "10001", "11110", "10000", "10000", "10000"],
-  Q: ["01110", "10001", "10001", "10001", "10101", "10010", "01101"],
-  R: ["11110", "10001", "10001", "11110", "10100", "10010", "10001"],
-  S: ["01111", "10000", "10000", "01110", "00001", "00001", "11110"],
-  T: ["11111", "00100", "00100", "00100", "00100", "00100", "00100"],
-  U: ["10001", "10001", "10001", "10001", "10001", "10001", "01110"],
-  V: ["10001", "10001", "10001", "10001", "10001", "01010", "00100"],
-  W: ["10001", "10001", "10001", "10101", "10101", "11011", "10001"],
-  X: ["10001", "10001", "01010", "00100", "01010", "10001", "10001"],
-  Y: ["10001", "10001", "01010", "00100", "00100", "00100", "00100"],
-  Z: ["11111", "00001", "00010", "00100", "01000", "10000", "11111"],
-  "0": ["01110", "10011", "10101", "10101", "11001", "10001", "01110"],
-  "1": ["00100", "01100", "00100", "00100", "00100", "00100", "01110"],
-  "2": ["01110", "10001", "00001", "00110", "01000", "10000", "11111"],
-  "3": ["11110", "00001", "00001", "01110", "00001", "00001", "11110"],
-  "4": ["00010", "00110", "01010", "10010", "11111", "00010", "00010"],
-  "5": ["11111", "10000", "11110", "00001", "00001", "10001", "01110"],
-  "6": ["01110", "10000", "11110", "10001", "10001", "10001", "01110"],
-  "7": ["11111", "00001", "00010", "00100", "01000", "01000", "01000"],
-  "8": ["01110", "10001", "10001", "01110", "10001", "10001", "01110"],
-  "9": ["01110", "10001", "10001", "01111", "00001", "00001", "01110"],
-  "-": ["00000", "00000", "00000", "11111", "00000", "00000", "00000"],
-  ".": ["00000", "00000", "00000", "00000", "00000", "01100", "01100"],
-  " ": ["00000", "00000", "00000", "00000", "00000", "00000", "00000"],
+// Smooth CNC vector stroke font (normalized 0..1 width × 0..1 height polylines)
+const VECTOR_STROKE_FONT: Record<string, Array<Array<[number, number]>>> = {
+  A: [[[0.05, 0], [0.5, 1], [0.95, 0]], [[0.22, 0.36], [0.78, 0.36]]],
+  B: [[[0.1, 0], [0.1, 1], [0.65, 1], [0.85, 0.88], [0.85, 0.64], [0.65, 0.52], [0.1, 0.52]], [[0.65, 0.52], [0.9, 0.38], [0.9, 0.14], [0.68, 0], [0.1, 0]]],
+  C: [[[0.92, 0.82], [0.72, 1], [0.32, 1], [0.1, 0.78], [0.1, 0.22], [0.32, 0], [0.72, 0], [0.92, 0.18]]],
+  D: [[[0.1, 0], [0.1, 1], [0.58, 1], [0.9, 0.76], [0.9, 0.24], [0.58, 0], [0.1, 0]]],
+  E: [[[0.88, 1], [0.12, 1], [0.12, 0], [0.88, 0]], [[0.12, 0.52], [0.74, 0.52]]],
+  F: [[[0.88, 1], [0.12, 1], [0.12, 0]], [[0.12, 0.52], [0.74, 0.52]]],
+  G: [[[0.92, 0.82], [0.72, 1], [0.3, 1], [0.08, 0.78], [0.08, 0.22], [0.3, 0], [0.74, 0], [0.92, 0.2], [0.92, 0.46], [0.55, 0.46]]],
+  H: [[[0.12, 0], [0.12, 1]], [[0.88, 0], [0.88, 1]], [[0.12, 0.52], [0.88, 0.52]]],
+  I: [[[0.22, 1], [0.78, 1]], [[0.5, 1], [0.5, 0]], [[0.22, 0], [0.78, 0]]],
+  J: [[[0.82, 1], [0.82, 0.24], [0.62, 0], [0.28, 0], [0.1, 0.2]]],
+  K: [[[0.12, 0], [0.12, 1]], [[0.88, 1], [0.14, 0.48], [0.9, 0]]],
+  L: [[[0.14, 1], [0.14, 0], [0.88, 0]]],
+  M: [[[0.08, 0], [0.08, 1], [0.5, 0.35], [0.92, 1], [0.92, 0]]],
+  N: [[[0.12, 0], [0.12, 1], [0.88, 0], [0.88, 1]]],
+  O: [[[0.3, 1], [0.7, 1], [0.92, 0.78], [0.92, 0.22], [0.7, 0], [0.3, 0], [0.08, 0.22], [0.08, 0.78], [0.3, 1]]],
+  P: [[[0.12, 0], [0.12, 1], [0.66, 1], [0.9, 0.84], [0.9, 0.62], [0.66, 0.46], [0.12, 0.46]]],
+  Q: [[[0.3, 1], [0.7, 1], [0.92, 0.78], [0.92, 0.22], [0.7, 0], [0.3, 0], [0.08, 0.22], [0.08, 0.78], [0.3, 1]], [[0.6, 0.26], [0.95, -0.04]]],
+  R: [[[0.12, 0], [0.12, 1], [0.66, 1], [0.9, 0.84], [0.9, 0.62], [0.66, 0.48], [0.12, 0.48]], [[0.56, 0.48], [0.9, 0]]],
+  S: [[[0.88, 0.84], [0.68, 1], [0.28, 1], [0.1, 0.84], [0.1, 0.64], [0.3, 0.52], [0.72, 0.46], [0.9, 0.32], [0.9, 0.14], [0.7, 0], [0.26, 0], [0.08, 0.16]]],
+  T: [[[0.06, 1], [0.94, 1]], [[0.5, 1], [0.5, 0]]],
+  U: [[[0.12, 1], [0.12, 0.24], [0.32, 0], [0.68, 0], [0.88, 0.24], [0.88, 1]]],
+  V: [[[0.08, 1], [0.5, 0], [0.92, 1]]],
+  W: [[[0.06, 1], [0.26, 0], [0.5, 0.58], [0.74, 0], [0.94, 1]]],
+  X: [[[0.1, 1], [0.9, 0]], [[0.9, 1], [0.1, 0]]],
+  Y: [[[0.08, 1], [0.5, 0.5], [0.92, 1]], [[0.5, 0.5], [0.5, 0]]],
+  Z: [[[0.1, 1], [0.9, 1], [0.1, 0], [0.9, 0]]],
+  "0": [[[0.3, 1], [0.7, 1], [0.9, 0.78], [0.9, 0.22], [0.7, 0], [0.3, 0], [0.1, 0.22], [0.1, 0.78], [0.3, 1]], [[0.2, 0.18], [0.8, 0.82]]],
+  "1": [[[0.26, 0.8], [0.52, 1], [0.52, 0]], [[0.22, 0], [0.82, 0]]],
+  "2": [[[0.12, 0.8], [0.32, 1], [0.7, 1], [0.88, 0.8], [0.88, 0.62], [0.12, 0], [0.9, 0]]],
+  "3": [[[0.14, 0.84], [0.34, 1], [0.7, 1], [0.88, 0.82], [0.88, 0.64], [0.64, 0.52], [0.42, 0.52]], [[0.64, 0.52], [0.9, 0.36], [0.9, 0.16], [0.7, 0], [0.3, 0], [0.12, 0.16]]],
+  "4": [[[0.72, 0], [0.72, 1], [0.1, 0.32], [0.92, 0.32]]],
+  "5": [[[0.86, 1], [0.16, 1], [0.14, 0.56], [0.68, 0.56], [0.88, 0.38], [0.88, 0.16], [0.68, 0], [0.26, 0], [0.1, 0.14]]],
+  "6": [[[0.84, 0.86], [0.66, 1], [0.32, 1], [0.12, 0.76], [0.12, 0.2], [0.32, 0], [0.7, 0], [0.88, 0.2], [0.88, 0.42], [0.68, 0.56], [0.14, 0.56]]],
+  "7": [[[0.1, 1], [0.9, 1], [0.36, 0]]],
+  "8": [[[0.32, 0.52], [0.14, 0.66], [0.14, 0.86], [0.32, 1], [0.68, 1], [0.86, 0.86], [0.86, 0.66], [0.68, 0.52], [0.32, 0.52], [0.1, 0.36], [0.1, 0.14], [0.3, 0], [0.7, 0], [0.9, 0.14], [0.9, 0.36], [0.68, 0.52]]],
+  "9": [[[0.86, 0.46], [0.3, 0.46], [0.12, 0.62], [0.12, 0.84], [0.32, 1], [0.7, 1], [0.88, 0.8], [0.88, 0.22], [0.66, 0], [0.26, 0], [0.14, 0.14]]],
+  "-": [[[0.16, 0.5], [0.84, 0.5]]],
+  ".": [[[0.45, 0.04], [0.55, 0.04]]],
+  " ": [],
 };
 
 function buildBlockTextGeometry(rawText: string, w: number, d: number, h: number): THREE.BufferGeometry {
-  const txt = (rawText.trim().toUpperCase() || "CNC").slice(0, 16);
-  const cols = txt.length * 6 - 1;
-  const rows = 7;
-  const cellW = w / Math.max(1, cols);
-  const cellD = d / rows;
+  const txt = (rawText.trim().toUpperCase() || "CNC").slice(0, 18);
+  const count = Math.max(1, txt.length);
+  const advance = w / Math.max(1, count * 1.24 - 0.24);
+  const charW = advance * 0.92;
+  const charH = d * 0.9;
+  const strokeR = Math.max(0.45, Math.min(charW, charH) * 0.115);
   const positions: number[] = [];
 
-  const pushBox = (cx: number, cy: number, bw: number, bd: number, bh: number) => {
-    const x0 = cx - bw * 0.5, x1 = cx + bw * 0.5;
-    const y0 = cy - bd * 0.5, y1 = cy + bd * 0.5;
-    const z0 = -bh * 0.5, z1 = bh * 0.5;
-    // Top & bottom
-    positions.push(x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y0, z1, x1, y1, z1, x0, y1, z1);
-    positions.push(x0, y0, z0, x1, y1, z0, x1, y0, z0, x0, y0, z0, x0, y1, z0, x1, y1, z0);
-    // 4 sides
-    positions.push(x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z0, x1, y0, z1, x0, y0, z1);
-    positions.push(x1, y1, z0, x0, y1, z0, x0, y1, z1, x1, y1, z0, x0, y1, z1, x1, y1, z1);
-    positions.push(x0, y1, z0, x0, y0, z0, x0, y0, z1, x0, y1, z0, x0, y0, z1, x0, y1, z1);
-    positions.push(x1, y0, z0, x1, y1, z0, x1, y1, z1, x1, y0, z0, x1, y1, z1, x1, y0, z1);
+  const pushTri = (a: [number, number, number], b: [number, number, number], c: [number, number, number]) => {
+    positions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
   };
 
+  // Extrude a smooth rounded stadium/capsule segment between p0 and p1 with semicircular endcaps
+  const pushCapsule = (x0: number, y0: number, x1: number, y1: number) => {
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const len = Math.hypot(dx, dy);
+    const zBot = -h * 0.5;
+    const zTop = h * 0.5;
+    const ring: [number, number][] = [];
+    const capSegs = 6;
+    if (len < 1e-3) {
+      for (let i = 0; i < capSegs * 2; i++) {
+        const a = (i / (capSegs * 2)) * Math.PI * 2;
+        ring.push([x0 + strokeR * Math.cos(a), y0 + strokeR * Math.sin(a)]);
+      }
+    } else {
+      const baseAng = Math.atan2(dy, dx);
+      for (let i = 0; i <= capSegs; i++) {
+        const a = baseAng - Math.PI * 0.5 + (i / capSegs) * Math.PI;
+        ring.push([x1 + strokeR * Math.cos(a), y1 + strokeR * Math.sin(a)]);
+      }
+      for (let i = 0; i <= capSegs; i++) {
+        const a = baseAng + Math.PI * 0.5 + (i / capSegs) * Math.PI;
+        ring.push([x0 + strokeR * Math.cos(a), y0 + strokeR * Math.sin(a)]);
+      }
+    }
+    const cx = (x0 + x1) * 0.5;
+    const cy = (y0 + y1) * 0.5;
+    const n = ring.length;
+    for (let i = 0; i < n; i++) {
+      const p = ring[i];
+      const q = ring[(i + 1) % n];
+      // Top cap
+      pushTri([cx, cy, zTop], [p[0], p[1], zTop], [q[0], q[1], zTop]);
+      // Bottom cap
+      pushTri([cx, cy, zBot], [q[0], q[1], zBot], [p[0], p[1], zBot]);
+      // Side wall
+      pushTri([p[0], p[1], zBot], [q[0], q[1], zBot], [q[0], q[1], zTop]);
+      pushTri([p[0], p[1], zBot], [q[0], q[1], zTop], [p[0], p[1], zTop]);
+    }
+  };
+
+  const totalSpan = count * advance * 1.24 - advance * 0.24;
+  const startX = -totalSpan * 0.5;
+  const baseY = -charH * 0.5;
+
   for (let ci = 0; ci < txt.length; ci++) {
-    const glyph = FONT_5X7[txt[ci]] ?? FONT_5X7[" "];
-    for (let r = 0; r < 7; r++) {
-      for (let c = 0; c < 5; c++) {
-        if (glyph[r][c] === "1") {
-          const gx = (ci * 6 + c + 0.5) * cellW - w * 0.5;
-          const gy = (6 - r + 0.5) * cellD - d * 0.5;
-          pushBox(gx, gy, cellW * 1.02, cellD * 1.02, h);
-        }
+    const strokes = VECTOR_STROKE_FONT[txt[ci]] ?? [];
+    const ox = startX + ci * advance * 1.24;
+    for (const poly of strokes) {
+      for (let pi = 0; pi < poly.length - 1; pi++) {
+        const a = poly[pi];
+        const b = poly[pi + 1];
+        pushCapsule(ox + a[0] * charW, baseY + a[1] * charH, ox + b[0] * charW, baseY + b[1] * charH);
       }
     }
   }
+
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.Float32BufferAttribute(positions.length ? positions : [0, 0, 0, 1, 0, 0, 0, 1, 0], 3));
   g.computeVertexNormals();

@@ -19,10 +19,35 @@ export type DesignIconName =
   | "flipH"
   | "flipV"
   | "select"
+  | "createSketch"
   | "rect"
+  | "centerRect"
   | "circle"
+  | "arc"
+  | "spline"
+  | "slot"
   | "polygon"
   | "polyline"
+  | "sketchDim"
+  | "sketchFillet"
+  | "sketchRelief"
+  | "sketchTrim"
+  | "sketchOffset"
+  | "sketchCenterOrigin"
+  | "sketchConcentric"
+  | "sketchEqual"
+  | "sketchHoriz"
+  | "sketchVert"
+  | "sketchProject"
+  | "sketchPattern"
+  | "sketchDelete"
+  | "solidFillet"
+  | "solidChamfer"
+  | "solidShell"
+  | "solidAppear"
+  | "constructPlane"
+  | "inspectMeasure"
+  | "inspectSection"
   | "stockBlank"
   | "extrude"
   | "revolve"
@@ -208,39 +233,265 @@ export const DesignIcon: React.FC<{ name: DesignIconName; size?: number; color?:
       );
     case "select":
       return (
-        <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M5 3l14 9-7 1.5L9 20 5 3z" fill={stroke} fillOpacity="0.2" />
+        <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M5 3.5l13 8.2-6.2 1.7-3.4 6.1L5 3.5z" fill={stroke} fillOpacity="0.2" />
+          <path d="M13 14.5l4.2 4.2" stroke="#38bdf8" strokeWidth="1.9" />
+          <rect x="15.5" y="16.5" width="4.5" height="4.5" rx="0.8" stroke="#38bdf8" strokeDasharray="1.8 1.4" strokeWidth="1.3" />
+        </svg>
+      );
+    case "createSketch":
+      return (
+        <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="3" y="6" width="13.5" height="13.5" rx="1.2" fill="#38bdf8" fillOpacity="0.14" stroke="#94a3b8" />
+          <path d="M6.5 16L13 9.5" stroke="#38bdf8" strokeWidth="1.8" />
+          <circle cx="6.5" cy="16" r="1.5" fill="#38bdf8" stroke="none" />
+          <circle cx="13" cy="9.5" r="1.5" fill="#38bdf8" stroke="none" />
+          <circle cx="17.5" cy="6.5" r="4.5" fill="#16a34a" stroke="#0f172a" strokeWidth="1.2" />
+          <path d="M17.5 4.4v4.2M15.4 6.5h4.2" stroke="#ffffff" strokeWidth="1.8" />
         </svg>
       );
     case "rect":
       return (
-        <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
-          <rect x="4" y="6" width="16" height="12" rx="1.5" fill={stroke} fillOpacity="0.12" />
-          <circle cx="4" cy="6" r="1.5" fill={stroke} />
-          <circle cx="20" cy="18" r="1.5" fill={stroke} />
+        <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="4.5" y="5.5" width="15" height="13" rx="0.8" fill="#38bdf8" fillOpacity="0.15" />
+          <circle cx="4.5" cy="5.5" r="2.2" fill="#38bdf8" stroke="#0b0e14" strokeWidth="1" />
+          <circle cx="19.5" cy="18.5" r="2.2" fill="#38bdf8" stroke="#0b0e14" strokeWidth="1" />
+        </svg>
+      );
+    case "centerRect":
+      return (
+        <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="4" y="5.5" width="16" height="13" rx="0.8" fill="#38bdf8" fillOpacity="0.15" />
+          <line x1="4.5" y1="6" x2="19.5" y2="18" stroke="#94a3b8" strokeWidth="1.15" strokeDasharray="2.2 2" />
+          <line x1="19.5" y1="6" x2="4.5" y2="18" stroke="#94a3b8" strokeWidth="1.15" strokeDasharray="2.2 2" />
+          <circle cx="12" cy="12" r="2.3" fill="#38bdf8" stroke="#0b0e14" strokeWidth="1" />
+          <circle cx="20" cy="5.5" r="1.9" fill="#38bdf8" stroke="#0b0e14" strokeWidth="0.9" />
         </svg>
       );
     case "circle":
       return (
-        <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
-          <circle cx="12" cy="12" r="8" fill={stroke} fillOpacity="0.12" />
-          <path d="M12 9v6M9 12h6" strokeWidth="1.3" />
+        <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+          <circle cx="12" cy="12" r="8" fill="#38bdf8" fillOpacity="0.15" />
+          <line x1="12" y1="12" x2="17.6" y2="6.4" stroke="#38bdf8" strokeWidth="1.5" strokeDasharray="2 1.6" />
+          <circle cx="12" cy="12" r="2.2" fill="#38bdf8" stroke="#0b0e14" strokeWidth="1" />
+          <circle cx="17.6" cy="6.4" r="1.8" fill="#38bdf8" stroke="#0b0e14" strokeWidth="0.9" />
+        </svg>
+      );
+    case "arc":
+      return (
+        <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <line x1="4.5" y1="17.5" x2="19.5" y2="17.5" stroke="#94a3b8" strokeWidth="1.15" strokeDasharray="2.2 2" />
+          <path d="M4.5 17.5A9 9 0 0 1 19.5 17.5" fill="#38bdf8" fillOpacity="0.12" />
+          <circle cx="4.5" cy="17.5" r="2.1" fill="#38bdf8" stroke="#0b0e14" strokeWidth="0.9" />
+          <circle cx="12" cy="8.5" r="2.1" fill="#4ade80" stroke="#0b0e14" strokeWidth="0.9" />
+          <circle cx="19.5" cy="17.5" r="2.1" fill="#38bdf8" stroke="#0b0e14" strokeWidth="0.9" />
+        </svg>
+      );
+    case "spline":
+      return (
+        <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M3.5 18.5C5.5 7 11.5 19.5 14.5 11.5C16.5 6.2 19 6 20.5 5.5" />
+          <circle cx="3.5" cy="18.5" r="2" fill="#38bdf8" stroke="#0b0e14" strokeWidth="0.9" />
+          <circle cx="9.2" cy="12.2" r="2" fill="#38bdf8" stroke="#0b0e14" strokeWidth="0.9" />
+          <circle cx="14.8" cy="11.2" r="2" fill="#38bdf8" stroke="#0b0e14" strokeWidth="0.9" />
+          <circle cx="20.5" cy="5.5" r="2" fill="#38bdf8" stroke="#0b0e14" strokeWidth="0.9" />
+        </svg>
+      );
+    case "slot":
+      return (
+        <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="2.5" y="7" width="19" height="10" rx="5" fill="#38bdf8" fillOpacity="0.15" />
+          <line x1="7.5" y1="12" x2="16.5" y2="12" stroke="#94a3b8" strokeWidth="1.2" strokeDasharray="2 1.8" />
+          <circle cx="7.5" cy="12" r="2.1" fill="#38bdf8" stroke="#0b0e14" strokeWidth="0.9" />
+          <circle cx="16.5" cy="12" r="2.1" fill="#38bdf8" stroke="#0b0e14" strokeWidth="0.9" />
         </svg>
       );
     case "polygon":
       return (
-        <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
-          <polygon points="12,3 20,7.5 20,16.5 12,21 4,16.5 4,7.5" fill={stroke} fillOpacity="0.12" />
+        <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+          <circle cx="12" cy="12" r="8.5" stroke="#94a3b8" strokeWidth="1.05" strokeDasharray="2.2 2" />
+          <polygon points="12,3.5 19.4,7.8 19.4,16.2 12,20.5 4.6,16.2 4.6,7.8" fill="#38bdf8" fillOpacity="0.15" />
+          <circle cx="12" cy="12" r="2" fill="#38bdf8" stroke="#0b0e14" strokeWidth="0.9" />
         </svg>
       );
     case "polyline":
       return (
+        <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+          <line x1="4.5" y1="18.5" x2="19.5" y2="5.5" />
+          <circle cx="4.5" cy="18.5" r="2.2" fill="#38bdf8" stroke="#0b0e14" strokeWidth="1" />
+          <circle cx="19.5" cy="5.5" r="2.2" fill="#38bdf8" stroke="#0b0e14" strokeWidth="1" />
+        </svg>
+      );
+    case "sketchDim":
+      return (
+        <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+          <line x1="4" y1="5" x2="4" y2="19" stroke="#94a3b8" strokeWidth="1.4" />
+          <line x1="20" y1="5" x2="20" y2="19" stroke="#94a3b8" strokeWidth="1.4" />
+          <line x1="5" y1="12" x2="19" y2="12" stroke="#38bdf8" strokeWidth="1.7" />
+          <polyline points="7.8,9.4 4.8,12 7.8,14.6" stroke="#38bdf8" strokeWidth="1.7" />
+          <polyline points="16.2,9.4 19.2,12 16.2,14.6" stroke="#38bdf8" strokeWidth="1.7" />
+          <rect x="9.5" y="7" width="5" height="3.2" rx="0.8" fill="#38bdf8" stroke="none" />
+        </svg>
+      );
+    case "sketchFillet":
+      return (
+        <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M5 5h6.5v0M19 19v-6.5" stroke="#94a3b8" strokeWidth="1.2" strokeDasharray="2.2 2" />
+          <path d="M5 19V13.5" />
+          <path d="M13.5 5H19" />
+          <path d="M5 13.5A8.5 8.5 0 0 1 13.5 5" stroke="#38bdf8" strokeWidth="2.3" />
+          <circle cx="5" cy="13.5" r="1.6" fill="#38bdf8" stroke="none" />
+          <circle cx="13.5" cy="5" r="1.6" fill="#38bdf8" stroke="none" />
+        </svg>
+      );
+    case "sketchRelief":
+      return (
+        <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M4.5 19.5V10.5A3.4 3.4 0 1 1 10.5 4.5H19.5" fill="#38bdf8" fillOpacity="0.14" />
+          <circle cx="7.4" cy="7.4" r="3.4" stroke="#38bdf8" strokeWidth="1.8" fill="#38bdf8" fillOpacity="0.25" />
+          <circle cx="7.4" cy="7.4" r="1.1" fill="#ffffff" stroke="none" />
+        </svg>
+      );
+    case "sketchTrim":
+      return (
         <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
-          <polyline points="4,17 9,7 15,15 20,6" />
-          <circle cx="4" cy="17" r="1.6" fill={stroke} />
-          <circle cx="9" cy="7" r="1.6" fill={stroke} />
-          <circle cx="15" cy="15" r="1.6" fill={stroke} />
-          <circle cx="20" cy="6" r="1.6" fill={stroke} />
+          <line x1="13" y1="3.5" x2="13" y2="20.5" stroke="#94a3b8" strokeWidth="1.6" />
+          <line x1="3.5" y1="12" x2="13" y2="12" strokeWidth="2" />
+          <line x1="13.5" y1="12" x2="21" y2="12" stroke="#f87171" strokeWidth="2" strokeDasharray="2.4 2" />
+          <circle cx="17.8" cy="17.5" r="2.1" stroke="#f87171" strokeWidth="1.5" />
+          <path d="M13 12l4.8 3.6M13 12l4.8-3.4" stroke="#f87171" strokeWidth="1.5" />
+        </svg>
+      );
+    case "sketchOffset":
+      return (
+        <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="7" y="7" width="10" height="10" rx="1" />
+          <rect x="3.5" y="3.5" width="17" height="17" rx="1.8" stroke="#38bdf8" strokeDasharray="3 1.8" strokeWidth="1.6" fill="#38bdf8" fillOpacity="0.1" />
+          <path d="M17 12h3.5m0 0l-1.6-1.6M20.5 12l-1.6 1.6" stroke="#38bdf8" strokeWidth="1.6" />
+        </svg>
+      );
+    case "sketchCenterOrigin":
+      return (
+        <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+          <line x1="12" y1="2.5" x2="12" y2="21.5" stroke="#94a3b8" strokeDasharray="2.2 2" />
+          <line x1="2.5" y1="12" x2="21.5" y2="12" stroke="#94a3b8" strokeDasharray="2.2 2" />
+          <rect x="7" y="7" width="10" height="10" rx="1" stroke="#38bdf8" fill="#38bdf8" fillOpacity="0.18" strokeWidth="1.8" />
+          <circle cx="12" cy="12" r="2" fill="#38bdf8" stroke="#0b0e14" strokeWidth="0.9" />
+        </svg>
+      );
+    case "sketchConcentric":
+      return (
+        <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+          <circle cx="12" cy="12" r="8.5" />
+          <circle cx="12" cy="12" r="4.5" stroke="#38bdf8" />
+          <circle cx="12" cy="12" r="1.5" fill="#38bdf8" stroke="none" />
+        </svg>
+      );
+    case "sketchEqual":
+      return (
+        <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+          <line x1="5" y1="9" x2="19" y2="9" stroke="#38bdf8" />
+          <line x1="5" y1="15" x2="19" y2="15" stroke="#38bdf8" />
+        </svg>
+      );
+    case "sketchHoriz":
+      return (
+        <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+          <line x1="3.5" y1="12" x2="20.5" y2="12" stroke="#38bdf8" />
+          <circle cx="4.5" cy="12" r="1.8" fill="#38bdf8" stroke="none" />
+          <circle cx="19.5" cy="12" r="1.8" fill="#38bdf8" stroke="none" />
+        </svg>
+      );
+    case "sketchVert":
+      return (
+        <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+          <line x1="12" y1="3.5" x2="12" y2="20.5" stroke="#38bdf8" />
+          <circle cx="12" cy="4.5" r="1.8" fill="#38bdf8" stroke="none" />
+          <circle cx="12" cy="19.5" r="1.8" fill="#38bdf8" stroke="none" />
+        </svg>
+      );
+    case "sketchProject":
+      return (
+        <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
+          <polygon points="6,4.5 18,4.5 15.5,9 3.5,9" stroke="#94a3b8" fill="#94a3b8" fillOpacity="0.14" />
+          <line x1="6" y1="9" x2="6" y2="15.5" stroke="#c084fc" strokeDasharray="1.8 1.5" />
+          <line x1="15.5" y1="9" x2="15.5" y2="15.5" stroke="#c084fc" strokeDasharray="1.8 1.5" />
+          <polygon points="6,15.5 18,15.5 15.5,20 3.5,20" stroke="#c084fc" fill="#c084fc" fillOpacity="0.22" strokeWidth="1.8" />
+        </svg>
+      );
+    case "sketchPattern":
+      return (
+        <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="4" y="4" width="6.5" height="6.5" rx="1" fill={stroke} fillOpacity="0.22" />
+          <rect x="13.5" y="4" width="6.5" height="6.5" rx="1" stroke="#38bdf8" fill="#38bdf8" fillOpacity="0.18" />
+          <rect x="4" y="13.5" width="6.5" height="6.5" rx="1" stroke="#38bdf8" fill="#38bdf8" fillOpacity="0.18" />
+          <rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1" stroke="#38bdf8" fill="#38bdf8" fillOpacity="0.18" />
+        </svg>
+      );
+    case "sketchDelete":
+      return (
+        <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <polyline points="4,6.5 20,6.5" />
+          <path d="M9 6.5V4.5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+          <path d="M6.5 6.5l1 13a1.5 1.5 0 0 0 1.5 1.5h6a1.5 1.5 0 0 0 1.5-1.5l1-13" fill="#f87171" fillOpacity="0.16" />
+          <line x1="10" y1="10.5" x2="10" y2="16.5" />
+          <line x1="14" y1="10.5" x2="14" y2="16.5" />
+        </svg>
+      );
+    case "solidFillet":
+      return (
+        <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M4 10v8l7.5 3.5L20 17.5V9.5" />
+          <path d="M4 10l7.5 3.5L20 9.5" opacity="0.45" />
+          <path d="M4 10C4 6 7 4 11.5 4L20 7.5" stroke="#38bdf8" strokeWidth="2.1" fill="#38bdf8" fillOpacity="0.22" />
+          <path d="M11.5 13.5V21.5" />
+        </svg>
+      );
+    case "solidChamfer":
+      return (
+        <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M4 11v7.5L12 22l8-3.5V10" />
+          <polygon points="4,11 9.5,5 20,9.5 14.5,14.5" fill="#fbbf24" fillOpacity="0.26" stroke="#fbbf24" strokeWidth="1.8" />
+          <path d="M12 14.5V22" />
+        </svg>
+      );
+    case "solidShell":
+      return (
+        <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
+          <polygon points="12,3 20.5,7.2 12,11.4 3.5,7.2" fill="#38bdf8" fillOpacity="0.16" />
+          <polygon points="12,5.1 16.8,7.2 12,9.3 7.2,7.2" stroke="#38bdf8" fill="#0b0e14" fillOpacity="0.85" />
+          <path d="M3.5 7.2v9.5L12 21l8.5-4.3V7.2M12 11.4V21" />
+        </svg>
+      );
+    case "solidAppear":
+      return (
+        <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+          <circle cx="12" cy="12" r="8.2" fill="#38bdf8" fillOpacity="0.2" />
+          <path d="M6.5 9.5A6.5 6.5 0 0 1 14 5.2" stroke="#ffffff" strokeWidth="2" />
+          <path d="M12 3.8A8.2 8.2 0 0 1 12 20.2" fill="#f59e0b" fillOpacity="0.28" stroke="#f59e0b" />
+        </svg>
+      );
+    case "constructPlane":
+      return (
+        <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
+          <polygon points="5,19 19,19 21.5,14.5 7.5,14.5" stroke="#94a3b8" fill="#94a3b8" fillOpacity="0.16" />
+          <polygon points="5,9.5 19,9.5 21.5,5 7.5,5" stroke="#f59e0b" fill="#f59e0b" fillOpacity="0.28" strokeWidth="1.8" />
+          <path d="M12 16V9.5m0 0l-2 2m2-2l2 2" stroke="#38bdf8" strokeWidth="1.8" />
+        </svg>
+      );
+    case "inspectMeasure":
+      return (
+        <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M3.5 15.5L15.5 3.5l5 5-12 12-5-5z" fill="#38bdf8" fillOpacity="0.16" />
+          <path d="M13 6l2 2M10 9l1.5 1.5M7 12l2 2" stroke="#38bdf8" />
+        </svg>
+      );
+    case "inspectSection":
+      return (
+        <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M4 8l8-4 8 4v9l-8 4-8-4V8z" opacity="0.45" />
+          <polygon points="12,4 20,8 20,17 12,21" fill="#38bdf8" fillOpacity="0.26" stroke="#38bdf8" strokeWidth="1.8" />
+          <line x1="12" y1="2.5" x2="12" y2="22" stroke="#f59e0b" strokeDasharray="2 1.8" strokeWidth="1.6" />
         </svg>
       );
     case "stockBlank":

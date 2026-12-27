@@ -55,6 +55,8 @@ import {
 } from "./machineProfile";
 import { XyDatumSelector, ZZeroSelector } from "./XyDatumSelector";
 import { CncControlPanel } from "./CncControlPanel";
+import { WoodworkingWorkspace } from "./woodworking/WoodworkingWorkspace";
+import { WoodworkingSendPayload } from "./woodworking/woodworkingTypes";
 
 interface CamOpTemplate {
   id: string;
@@ -73,14 +75,19 @@ interface CamOpTemplate {
     tabHeightMm?: number;
   }>;
 }
-import { SketchToolMode, VectorSketchView } from "./VectorSketchView";
+import { SketchToolMode, SketchTraceImage, VectorSketchView } from "./VectorSketchView";
 import {
   createOffsetVectorShape,
+  exportVectorShapesToDxf,
+  extractSketchRegions,
+  isClosedSketchShape,
   parseDxfToVectorShapes,
   parseSvgToVectorShapes,
   rasterizeVectorShapesToGrid,
   resolveVectorShape,
   shapeToPolylineMm,
+  SketchPlaneAxis,
+  SketchRegion,
   VectorRole,
   VectorShape,
 } from "./vectorSketch";
@@ -93,6 +100,7 @@ import {
   sampleSolidToHeightfield,
   SolidModelNode,
   SolidPrimitiveKind,
+  splitSolidGeometry,
 } from "./solidCsg";
 import { DEFAULT_USER_PARAMETERS, resolveParameterEnv, UserParameter } from "./parametricCad";
 import { ParametricModal } from "./ParametricModal";
@@ -100,6 +108,7 @@ import { FusionBrowserTree } from "./cad/FusionBrowserTree";
 import { ContextMenuItem, FusionContextMenu } from "./cad/FusionContextMenu";
 import { FusionOperationDialog } from "./cad/FusionOperationDialog";
 import { FusionShortcutBox, ShortcutCommand } from "./cad/FusionShortcutBox";
+import { FusionShortcutsModal } from "./cad/FusionShortcutsModal";
 import { FusionSketchPalette } from "./cad/FusionSketchPalette";
 import { FusionTopRibbon } from "./cad/FusionTopRibbon";
 import { FusionViewportControls } from "./cad/FusionViewportControls";
@@ -111,7 +120,7 @@ import {
   SOLID_KIND_LABELS,
 } from "./cad/fusionTypes";
 
-type WorkflowStep = "layout" | "relief" | "toolpaths" | "simulate" | "export" | "run" | "settings";
+type WorkflowStep = "layout" | "woodworking" | "relief" | "toolpaths" | "simulate" | "export" | "run" | "settings";
 type DesignMode = "picture" | "model3d";
 type ShadingMode = "clay" | "material" | "heatmap" | "wireframe";
 type ViewportSource = "relief" | "carved";
@@ -157,6 +166,14 @@ interface CamOperationItem {
   overrides: Partial<ToolPreset>;
   stockToLeaveMm: number;
   maxCutDepthMm: number;
+  /** Optional start depth below top surface (used for Tapered V-Carve Inlay male plugs) */
+  startDepthMm?: number;
+  /** Optional Woodworking Surfacing path pattern */
+  surfacingPattern?: "rasterX" | "rasterY" | "spiral";
+  /** Optional Fluted panel ramp percentage (0..45%) */
+  fluteRampPct?: number;
+  /** Optional list of specific VectorShape / SketchRegion IDs assigned to this 2D CAM operation */
+  selectedSketchIds?: string[];
   restFromOpId?: string | null;
   tabsEnabled?: boolean;
   tabCount?: number;
@@ -529,9 +546,24 @@ export default function App() {
     loadJson<VectorShape[]>("hybridcam.vectorShapes", [])
   );
   const [activeVectorId, setActiveVectorId] = useState<string>("");
+  const [selectedRegionIds, setSelectedRegionIds] = useState<string[]>([]);
+  const toggleRegionSelection = (id: string) => {
+    setSelectedRegionIds((prev) => {
+      const base = prev.length === 0 && activeVectorId && activeVectorId !== id ? [activeVectorId] : prev;
+      if (base.includes(id)) {
+        const next = base.filter((x) => x !== id);
+        setActiveVectorId(next[next.length - 1] ?? "");
+        return next;
+      }
+      setActiveVectorId(id);
+      return [...base, id];
+    });
+  };
   const [sketchTool, setSketchTool] = useState<SketchToolMode>("select");
   const [isSketchingIn3d, setIsSketchingIn3d] = useState<boolean>(false);
   const [sketchPlaneZMm, setSketchPlaneZMm] = useState<number>(0);
+  const [sketchPlaneAxis, setSketchPlaneAxis] = useState<SketchPlaneAxis>("XY");
+  const [sketchTraceImage, setSketchTraceImage] = useState<SketchTraceImage | null>(null);
   const [snap3dToFloor, setSnap3dToFloor] = useState<boolean>(true);
   const snap3dToFloorRef = useRef<boolean>(true);
   snap3dToFloorRef.current = snap3dToFloor;
@@ -544,16 +576,46 @@ export default function App() {
   );
   const [showParamsModal, setShowParamsModal] = useState<boolean>(false);
   const [fusionDialog, setFusionDialog] = useState<FusionOpDialogState | null>(null);
+  const fusionDialogRef = useRef<FusionOpDialogState | null>(null);
+  fusionDialogRef.current = fusionDialog;
   const [originVis, setOriginVis] = useState<OriginVisibility>({ master: false, xy: true, xz: true, yz: true, axes: true });
   const [constructionPlanes, setConstructionPlanes] = useState<ConstructionPlane[]>([]);
   const [showSketchDims, setShowSketchDims] = useState<boolean>(true);
   const [timelineRollback, setTimelineRollback] = useState<number | null>(null);
   const [showShortcutBox, setShowShortcutBox] = useState<boolean>(false);
+  const [showShortcutsHelp, setShowShortcutsHelp] = useState<boolean>(false);
+  const cadClipboardRef = useRef<{ kind: "solid"; item: SolidModelNode } | { kind: "sketch"; item: VectorShape } | null>(null);
   const [showStockOverlay, setShowStockOverlay] = useState<boolean>(false);
+  const [showVisibleEdges, setShowVisibleEdges] = useState<boolean>(true);
+  const [isolatedSolidId, setIsolatedSolidId] = useState<string>("");
+  const [measurePoints, setMeasurePoints] = useState<Array<[number, number, number]>>([]);
+  useEffect(() => {
+    if (fusionDialog?.kind !== "measure") setMeasurePoints([]);
+  }, [fusionDialog?.kind]);
   const [hoveredPlaneLabel, setHoveredPlaneLabel] = useState<string>("");
+  const [hoveredPlaneColor, setHoveredPlaneColor] = useState<string>("#f59e0b");
+  const hoveredPlaneLabelRef = useRef<string>("");
+  const [hovered3dInfo, setHovered3dInfo] = useState<string>("");
+  const hovered3dInfoRef = useRef<string>("");
+  const [hoveringExtrudeArrow, setHoveringExtrudeArrow] = useState<boolean>(false);
+  const [extrudeDragHud, setExtrudeDragHud] = useState<{ x: number; y: number; dist: number; isCut: boolean } | null>(null);
+  const [sketchTextPrompt, setSketchTextPrompt] = useState<{ text: string; heightMm: number } | null>(null);
+  const [lastCadCmd, setLastCadCmd] = useState<{ label: string; run: () => void } | null>(null);
   const pickablePlanesRef = useRef<THREE.Mesh[]>([]);
   const pickableSolidsRef = useRef<THREE.Mesh[]>([]);
   const pickableSketchesRef = useRef<THREE.Object3D[]>([]);
+  const extrudeArrowHitRef = useRef<THREE.Mesh[]>([]);
+  const extrudeDragRef = useRef<{
+    startClientX: number;
+    startClientY: number;
+    startSignedDist: number;
+    baseOffset: number;
+    planeAxis: SketchPlaneAxis;
+    axisScreenX: number;
+    axisScreenY: number;
+    hasOtherBodies: boolean;
+  } | null>(null);
+  const cameraAnimRafRef = useRef<number>(0);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; mode: "solid" | "sketch" } | null>(null);
   const rightClick3dStart = useRef<{ x: number; y: number } | null>(null);
   const [sectionAnalysis, setSectionAnalysis] = useState<SectionAnalysisState>({
@@ -705,6 +767,16 @@ export default function App() {
     loadJson<ReliefSettings>("hybridcam.reliefSettings", DEFAULT_RELIEF_SETTINGS)
   );
 
+  const maxAllowedCarvingDepthMm = Math.max(0.5, Number((job.thicknessMm - 0.5).toFixed(2)));
+  const effectiveMaxZMm = Math.max(0.5, Math.min(reliefSettings.maxZMm, maxAllowedCarvingDepthMm));
+
+  // Keep reliefSettings.maxZMm clamped whenever material thickness is lowered
+  useEffect(() => {
+    if (reliefSettings.maxZMm > maxAllowedCarvingDepthMm) {
+      setReliefSettings((s) => ({ ...s, maxZMm: maxAllowedCarvingDepthMm }));
+    }
+  }, [maxAllowedCarvingDepthMm, reliefSettings.maxZMm]);
+
   useEffect(() => {
     try {
       localStorage.setItem("hybridcam.vectorShapes", JSON.stringify(vectorShapes));
@@ -739,49 +811,184 @@ export default function App() {
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) {
         return;
       }
+
+      const key = e.key.toLowerCase();
+
+      // ? or F1 opens the full Keyboard Shortcuts Reference Sheet
+      if (e.key === "?" || e.key === "F1") {
+        e.preventDefault();
+        setShowShortcutsHelp((v) => !v);
+        return;
+      }
+
+      // Ctrl / Cmd shortcuts (Undo, Redo, Duplicate, Copy, Paste)
       if (e.ctrlKey || e.metaKey) {
-        if (step === "layout" && designMode !== "picture" && e.key.toLowerCase() === "z") {
-          const prev = cadUndoRef.current.pop();
-          if (prev) {
-            e.preventDefault();
-            cadRedoRef.current.push({ solids: solidModels, sketches: vectorShapes });
-            setSolidModels(prev.solids);
-            setVectorShapes(prev.sketches);
+        if (step === "layout" && designMode !== "picture") {
+          if (key === "z" && !e.shiftKey) {
+            const prev = cadUndoRef.current.pop();
+            if (prev) {
+              e.preventDefault();
+              cadRedoRef.current.push({ solids: solidModels, sketches: vectorShapes });
+              setSolidModels(prev.solids);
+              setVectorShapes(prev.sketches);
+            }
+            return;
           }
-          return;
-        }
-        if (step === "layout" && designMode !== "picture" && e.key.toLowerCase() === "y") {
-          const next = cadRedoRef.current.pop();
-          if (next) {
-            e.preventDefault();
-            cadUndoRef.current.push({ solids: solidModels, sketches: vectorShapes });
-            setSolidModels(next.solids);
-            setVectorShapes(next.sketches);
+          if (key === "y" || (key === "z" && e.shiftKey)) {
+            const next = cadRedoRef.current.pop();
+            if (next) {
+              e.preventDefault();
+              cadUndoRef.current.push({ solids: solidModels, sketches: vectorShapes });
+              setSolidModels(next.solids);
+              setVectorShapes(next.sketches);
+            }
+            return;
           }
-          return;
+          // Ctrl+D: Duplicate active Sketch shape or 3D Solid body (+10mm X offset)
+          if (key === "d") {
+            e.preventDefault();
+            if (isSketchingIn3d) {
+              const sk = vectorShapes.find((s) => s.id === activeVectorId) ?? vectorShapes[0];
+              if (sk) {
+                pushCadUndo();
+                const copy: VectorShape = {
+                  ...sk,
+                  id: `vec-${Date.now()}`,
+                  name: `${sk.name} Copy`,
+                  xMm: Number((sk.xMm + 10).toFixed(2)),
+                  points: sk.points ? sk.points.map(([px, py]) => [px, py]) : undefined,
+                  paramExprs: sk.paramExprs ? { ...sk.paramExprs } : undefined,
+                };
+                setVectorShapes((vs) => [...vs, copy]);
+                setActiveVectorId(copy.id);
+              }
+            } else {
+              const body = solidModels.find((m) => m.id === activeSolidId) ?? solidModels[0];
+              if (body) {
+                pushCadUndo();
+                const copy: SolidModelNode = {
+                  ...body,
+                  id: `solid-${Date.now()}`,
+                  name: `${body.name} Copy`,
+                  xMm: Number((body.xMm + 10).toFixed(2)),
+                  paramExprs: body.paramExprs ? { ...body.paramExprs } : undefined,
+                };
+                setSolidModels((ms) => [...ms, copy]);
+                setActiveSolidId(copy.id);
+              }
+            }
+            return;
+          }
+          // Ctrl+C: Copy active Sketch shape or 3D Solid body
+          if (key === "c") {
+            if (isSketchingIn3d) {
+              const sk = vectorShapes.find((s) => s.id === activeVectorId);
+              if (sk) {
+                e.preventDefault();
+                cadClipboardRef.current = { kind: "sketch", item: { ...sk } };
+              }
+            } else {
+              const body = solidModels.find((m) => m.id === activeSolidId) ?? solidModels[0];
+              if (body) {
+                e.preventDefault();
+                cadClipboardRef.current = { kind: "solid", item: { ...body } };
+              }
+            }
+            return;
+          }
+          // Ctrl+V: Paste copied Sketch shape or 3D Solid body
+          if (key === "v" && cadClipboardRef.current) {
+            e.preventDefault();
+            const clip = cadClipboardRef.current;
+            if (clip.kind === "sketch") {
+              pushCadUndo();
+              const copy: VectorShape = {
+                ...clip.item,
+                id: `vec-${Date.now()}`,
+                name: `${clip.item.name} Copy`,
+                xMm: Number((clip.item.xMm + 10).toFixed(2)),
+                sketchZMm: isSketchingIn3d ? sketchPlaneZMm : clip.item.sketchZMm,
+                sketchPlane: isSketchingIn3d ? sketchPlaneAxis : clip.item.sketchPlane,
+                points: clip.item.points ? clip.item.points.map(([px, py]) => [px, py]) : undefined,
+              };
+              setVectorShapes((vs) => [...vs, copy]);
+              setActiveVectorId(copy.id);
+            } else if (clip.kind === "solid") {
+              pushCadUndo();
+              const copy: SolidModelNode = {
+                ...clip.item,
+                id: `solid-${Date.now()}`,
+                name: `${clip.item.name} Copy`,
+                xMm: Number((clip.item.xMm + 10).toFixed(2)),
+              };
+              setSolidModels((ms) => [...ms, copy]);
+              setActiveSolidId(copy.id);
+            }
+            return;
+          }
         }
         return;
       }
-      if (e.altKey) return;
+
+      // Alt shortcuts (Parameters + Camera View Presets)
+      if (e.altKey) {
+        if (key === "p") {
+          e.preventDefault();
+          setShowParamsModal((v) => !v);
+          return;
+        }
+        if (step === "layout" && designMode === "model3d" && isSketchingIn3d && key === "a") {
+          e.preventDefault();
+          const planeIds = resolvedVectorShapes
+            .filter(
+              (s) =>
+                s.visible &&
+                (s.sketchPlane ?? "XY") === sketchPlaneAxis &&
+                Math.abs((s.sketchZMm ?? 0) - sketchPlaneZMm) < 0.2
+            )
+            .map((s) => s.id);
+          setSelectedRegionIds(planeIds);
+          setActiveVectorId(planeIds[planeIds.length - 1] ?? "");
+          return;
+        }
+        if (step === "layout" && designMode === "model3d" && !isSketchingIn3d) {
+          if (key === "t") { e.preventDefault(); setCameraPreset("top"); return; }
+          if (key === "f") { e.preventDefault(); setCameraPreset("front"); return; }
+          if (key === "r") { e.preventDefault(); setCameraPreset("side"); return; }
+          if (key === "b") { e.preventDefault(); setCameraPreset("back"); return; }
+          if (key === "l") { e.preventDefault(); setCameraPreset("left"); return; }
+          if (key === "h") { e.preventDefault(); setCameraPreset("iso"); return; }
+        }
+        return;
+      }
+
       if (step !== "layout") return;
 
-      const key = e.key.toLowerCase();
-      if (key === "s" && designMode !== "picture") {
+      // S opens Design Shortcuts Search (unless Shift+S for Spline in Sketch mode!)
+      if (key === "s" && !e.shiftKey && designMode !== "picture") {
         e.preventDefault();
         setShowShortcutBox(true);
         return;
       }
-      if (key === "1") { setDesignMode("picture"); setIsSketchingIn3d(false); return; }
-      if (key === "2") { setDesignMode("model3d"); setIsSketchingIn3d(false); return; }
-      if (key === "3") { setDesignMode("model3d"); setSketchTool("rect"); setIsSketchingIn3d(true); return; }
+      // Never hijack Numpad keys or bare 1/2/3 digits while sketching (so typing dimensions works cleanly!)
+      const isNumpadKey = e.code.startsWith("Numpad");
+      if (!isNumpadKey && !isSketchingIn3d) {
+        if (!e.shiftKey && key === "1") { setDesignMode("picture"); setIsSketchingIn3d(false); return; }
+        if (!e.shiftKey && key === "2") { setDesignMode("model3d"); setIsSketchingIn3d(false); return; }
+        if (!e.shiftKey && key === "3") { setDesignMode("model3d"); setSketchTool("rect"); setIsSketchingIn3d(true); return; }
+      }
 
       if (e.key === "Delete" || e.key === "Backspace") {
         if (designMode === "model3d" && isSketchingIn3d) {
-          if (activeVectorId) {
+          const toDelete = new Set<string>(selectedRegionIds.filter((id) => vectorShapes.some((s) => s.id === id)));
+          if (activeVectorId && vectorShapes.some((s) => s.id === activeVectorId)) toDelete.add(activeVectorId);
+          if (toDelete.size > 0) {
             e.preventDefault();
+            pushCadUndo();
             setVectorShapes((vs) => {
-              const next = vs.filter((x) => x.id !== activeVectorId);
+              const next = vs.filter((x) => !toDelete.has(x.id));
               setActiveVectorId(next[0]?.id ?? "");
+              setSelectedRegionIds([]);
               return next;
             });
           }
@@ -791,6 +998,7 @@ export default function App() {
           const targetSolidId = activeSolidId || solidModels[0]?.id;
           if (targetSolidId) {
             e.preventDefault();
+            pushCadUndo();
             setSolidModels((ms) => {
               const next = ms.filter((x) => x.id !== targetSolidId);
               setActiveSolidId(next[0]?.id ?? "");
@@ -811,23 +1019,73 @@ export default function App() {
         }
       }
 
+      // 2D SKETCH MODE SHORTCUTS
       if (designMode === "model3d" && isSketchingIn3d) {
+        if (e.shiftKey) {
+          if (key === "r") { e.preventDefault(); setSketchTool("centerRect"); return; }
+          if (key === "s") { e.preventDefault(); setSketchTool("spline"); return; }
+          if (key === "g") { e.preventDefault(); setSketchTool("polygon"); return; }
+          return;
+        }
         if (key === "v") { setSketchTool("select"); return; }
+        if (key === "l") { setSketchTool("polyline"); return; }
         if (key === "r") { setSketchTool("rect"); return; }
         if (key === "c") { setSketchTool("circle"); return; }
-        if (key === "o") { setSketchTool("slot"); return; }
-        if (key === "p") { projectActiveSolidToSketch(); return; }
-        if (key === "t") { setSketchTool("trim"); return; }
+        if (key === "a") { setSketchTool("arc"); return; }
+        if (key === "u") { setSketchTool("slot"); return; }
         if (key === "d") { setSketchTool("dimension"); return; }
+        if (key === "t") { setSketchTool("trim"); return; }
+        if (key === "o") {
+          if (activeVectorId || vectorShapes.length > 0) {
+            setFusionDialog({ kind: "sketchOffset", title: "Offset", sketchOffsetMm: 2 });
+          }
+          return;
+        }
+        if (key === "f") {
+          const act = vectorShapes.find((s) => s.id === activeVectorId);
+          if (act) {
+            pushCadUndo();
+            setVectorShapes((vs) =>
+              vs.map((x) => (x.id === act.id ? { ...x, cornerRadiusMm: Number(((x.cornerRadiusMm || 0) + 2).toFixed(1)) } : x))
+            );
+          }
+          return;
+        }
+        if (key === "m") {
+          const act = vectorShapes.find((s) => s.id === activeVectorId);
+          if (act) {
+            pushCadUndo();
+            setVectorShapes((vs) =>
+              vs.map((x) => (x.id === act.id ? { ...x, xMm: Number((-x.xMm).toFixed(2)) } : x))
+            );
+          }
+          return;
+        }
+        if (key === "p") { projectActiveSolidToSketch(); return; }
+        if (key === "i") { setSketchTool("measure"); return; }
+        if (key === "e") {
+          const actReg = resolvedSketchRegions.find((r) => r.id === activeVectorId) ?? resolvedSketchRegions[0];
+          const actShape = vectorShapes.find((s) => s.id === activeVectorId) ?? vectorShapes.find((s) => s.visible && !s.construction);
+          if (selectedRegionIds.length >= 2 || actReg || actShape) {
+            e.preventDefault();
+            setDesignMode("model3d");
+            setIsSketchingIn3d(false);
+            openCreateSolidDialog("extrude", "union", selectedRegionIds.length >= 2 ? undefined : actReg ?? actShape);
+          }
+          return;
+        }
         if (key === "x") {
           const act = vectorShapes.find((s) => s.id === activeVectorId);
           if (act) setVectorShapes((vs) => vs.map((x) => (x.id === act.id ? { ...x, construction: !x.construction } : x)));
           return;
         }
-        if (key === "l") { setSketchTool("polyline"); return; }
         if (key === "g") { setSnapToGrid((s) => !s); return; }
         if (e.key === "Escape") {
           if (sketchTool !== "select") setSketchTool("select");
+          else if (activeVectorId || selectedRegionIds.length > 0) {
+            setActiveVectorId("");
+            setSelectedRegionIds([]);
+          }
           else if (isSketchingIn3d) setIsSketchingIn3d(false);
           return;
         }
@@ -837,29 +1095,106 @@ export default function App() {
         if (key === "n") { setToolMode("paintLower"); return; }
         if (key === "h") { setToolMode("paintSmooth"); return; }
       } else if (designMode === "model3d" && !isSketchingIn3d) {
-        if (key === "k") { setFusionDialog({ kind: "sketchPlane", title: "Select Sketch Plane" }); return; }
-        if (key === "m") { openMoveCopyDialog(); return; }
-        if (key === "a") { setFusionDialog({ kind: "appearance", title: "Appearance / Material" }); return; }
-        if (key === "e") { openCreateSolidDialog("extrude", "union"); return; }
-        if (key === "h") { openCreateSolidDialog("hole", "subtract"); return; }
-        if (key === "f") {
-          const act = solidModels.find((m) => m.id === activeSolidId) ?? solidModels[0];
-          if (act) {
+        // 3D SOLID MODE SHORTCUTS
+        const activeBody = solidModels.find((m) => m.id === activeSolidId) ?? solidModels[0];
+        if (e.shiftKey) {
+          if (key === "r") { e.preventDefault(); openCreateSolidDialog("revolve", "union"); return; }
+          if (key === "l") { e.preventDefault(); openCreateSolidDialog("loft", "union"); return; }
+          if (key === "w") { e.preventDefault(); openCreateSolidDialog("sweep", "union"); return; }
+          if (key === "h") { e.preventDefault(); openCreateSolidDialog("shell", "union"); return; }
+          if (key === "f" && activeBody) {
+            e.preventDefault();
             setFusionDialog({
-              kind: "fillet",
-              title: "Fillet (Rounded)",
-              draftSolid: { ...act, bevelStyle: "fillet", bevelMm: act.bevelMm > 0 ? act.bevelMm : 2 },
-              editingSolidId: act.id,
+              kind: "chamfer",
+              title: "Chamfer (45°)",
+              draftSolid: { ...activeBody, bevelStyle: "chamfer", bevelMm: activeBody.bevelMm > 0 ? activeBody.bevelMm : 2 },
+              editingSolidId: activeBody.id,
             });
+            return;
+          }
+          if (key === "k" && activeBody) {
+            e.preventDefault();
+            setFusionDialog({
+              kind: "scale",
+              title: "Scale Body",
+              draftSolid: { ...activeBody, scaleX: activeBody.scaleX ?? 1, scaleY: activeBody.scaleY ?? 1, scaleZ: activeBody.scaleZ ?? 1 },
+              editingSolidId: activeBody.id,
+              scaleUniform: true,
+            });
+            return;
+          }
+          if (key === "p" && activeBody) {
+            e.preventDefault();
+            setFusionDialog({ kind: "rectPattern", title: "Rectangular Pattern", countX: 3, countY: 1, spacingX: 25, spacingY: 25 });
+            return;
+          }
+          if (key === "m" && activeBody) {
+            e.preventDefault();
+            setFusionDialog({ kind: "mirror", title: "Mirror Body", mirrorAxis: "X" });
+            return;
+          }
+          if (key === "x") {
+            e.preventDefault();
+            setFusionDialog({ kind: "sectionAnalysis", title: "Section Analysis" });
+            return;
           }
           return;
         }
+        if (key === "k") { setFusionDialog({ kind: "sketchPlane", title: "Select Sketch Plane" }); return; }
+        if (key === "e") { openCreateSolidDialog("extrude", "union"); return; }
+        if (key === "q" && activeBody) { openEditSolidDialog(activeBody); return; }
+        if (key === "h") { openCreateSolidDialog("hole", "subtract"); return; }
+        if (key === "b") { openCreateSolidDialog("box", "union"); return; }
+        if (key === "y") { openCreateSolidDialog("cylinder", "union"); return; }
+        if (key === "m" && activeBody) { openMoveCopyDialog(); return; }
+        if (key === "a" && activeBody) { setFusionDialog({ kind: "appearance", title: "Appearance / Material" }); return; }
+        if (key === "j" && activeBody) {
+          setFusionDialog({
+            kind: "combine",
+            title: "Combine Bodies",
+            combineToolId: activeBody.id,
+            combineOp: "subtract",
+            combineKeepTools: false,
+          });
+          return;
+        }
+        if (key === "p") {
+          setFusionDialog({
+            kind: "offsetPlane",
+            title: "Offset Plane",
+            planeAxis: "XY",
+            planeOffsetMm: 0,
+            planeName: `Plane ${constructionPlanes.length + 1}`,
+          });
+          return;
+        }
+        if (key === "f" && activeBody) {
+          setFusionDialog({
+            kind: "fillet",
+            title: "Fillet (Rounded)",
+            draftSolid: { ...activeBody, bevelStyle: "fillet", bevelMm: activeBody.bevelMm > 0 ? activeBody.bevelMm : 2 },
+            editingSolidId: activeBody.id,
+          });
+          return;
+        }
         if (key === "i") { setFusionDialog({ kind: "measure", title: "Inspect / Measure" }); return; }
+        if (key === "v" && activeBody) {
+          setSolidModels((ms) => ms.map((x) => (x.id === activeBody.id ? { ...x, visible: !x.visible } : x)));
+          return;
+        }
+        if (key === "g") { setShowAxesAndGrid((v) => !v); return; }
+        if (key === "o") { setShowStockOverlay((v) => !v); return; }
+        if (key === "w") {
+          setShading((s) => (s === "material" ? "clay" : s === "clay" ? "wireframe" : "material"));
+          return;
+        }
+        if (key === "r" || e.key === "Home") { setCameraPreset("iso"); return; }
+        if (e.key === "F6") { e.preventDefault(); fitCameraToDesign(); return; }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [step, designMode, isSketchingIn3d, sketchTool, activeVectorId, activeSolidId, solidModels, activeLayerId, layers.length, vectorShapes]);
+  }, [step, designMode, isSketchingIn3d, sketchTool, sketchPlaneAxis, sketchPlaneZMm, activeVectorId, selectedRegionIds, activeSolidId, solidModels, activeLayerId, layers.length, vectorShapes, constructionPlanes.length]);
 
   const gridW = Math.max(640, reliefSettings.resolution);
   const gridH = Math.max(64, Math.round((gridW * job.depthMm) / Math.max(1, job.widthMm)));
@@ -947,8 +1282,8 @@ export default function App() {
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y" && !(step === "layout" && designMode === "model3d")) {
         e.preventDefault();
         handleRedo();
-      } else if (!inInput && !e.ctrlKey && !e.metaKey && step !== "layout" && ["1", "2", "3", "4", "5"].includes(e.key)) {
-        const steps: WorkflowStep[] = ["layout", "relief", "toolpaths", "simulate", "export"];
+      } else if (!inInput && !e.ctrlKey && !e.metaKey && step !== "layout" && step !== "woodworking" && ["1", "2", "3", "4", "5", "6"].includes(e.key)) {
+        const steps: WorkflowStep[] = ["layout", "woodworking", "relief", "toolpaths", "simulate", "export"];
         setStep(steps[Number(e.key) - 1]);
       } else if (!inInput && step !== "layout" && e.key.toLowerCase() === "r") {
         setCameraPreset("iso");
@@ -969,6 +1304,13 @@ export default function App() {
   const resolvedVectorShapes = useMemo(
     () => vectorShapes.map((s) => resolveVectorShape(s, paramEnv)),
     [vectorShapes, paramEnv]
+  );
+
+  // Fusion 360-style 2D Planar Arrangement: automatically splits overlapping/intersecting/nested sketch curves
+  // into disjoint, independently highlightable & extrudable closed regions!
+  const resolvedSketchRegions = useMemo(
+    () => extractSketchRegions(resolvedVectorShapes),
+    [resolvedVectorShapes]
   );
 
   const resolvedSolidModels = useMemo(
@@ -996,22 +1338,63 @@ export default function App() {
     return sliced;
   }, [resolvedSolidModels, timelineRollback, fusionDialog, paramEnv]);
 
+  const isModel3dView = step === "layout" && designMode === "model3d";
+  const isDraggingExtrude = extrudeDragHud !== null;
+
+  // Defer heavy 3D BSP CSG evaluation while actively dragging the blue/red 3D Extrude pull arrow
+  // (the translucent ghost mesh + arrow still update at 60fps; CSG commits on mouse release!)
+  const csgSourceModels = useMemo(() => {
+    if (!isDraggingExtrude) return effectiveSolidModels;
+    return timelineRollback === null ? resolvedSolidModels : resolvedSolidModels.slice(0, timelineRollback);
+  }, [isDraggingExtrude, effectiveSolidModels, resolvedSolidModels, timelineRollback]);
+
   const solidCsgGeo = useMemo(
     () =>
-      enable3dModelMode && effectiveSolidModels.length > 0
-        ? evaluateSolidCsgStack(effectiveSolidModels, resolvedVectorShapes)
+      enable3dModelMode && csgSourceModels.length > 0
+        ? evaluateSolidCsgStack(csgSourceModels, resolvedVectorShapes)
         : null,
-    [enable3dModelMode, effectiveSolidModels, resolvedVectorShapes]
+    [enable3dModelMode, csgSourceModels, resolvedVectorShapes]
   );
 
+  // Live CNC Stock-Fit & Clearance Warning for 3D Solid parts
+  const stockFitWarning = useMemo(() => {
+    const activeBodies = effectiveSolidModels.filter((m) => m.visible && !m.suppressed && m.boolOp !== "subtract");
+    if (activeBodies.length === 0) return "";
+    const hw = job.widthMm * 0.5;
+    const hd = job.depthMm * 0.5;
+    let overX = 0;
+    let overY = 0;
+    let overTop = 0;
+    let overBot = 0;
+    for (const m of activeBodies) {
+      const sx = m.widthMm * (m.scaleX ?? 1) * 0.5;
+      const sy = m.depthMm * (m.scaleY ?? 1) * 0.5;
+      const sz = m.heightMm * (m.scaleZ ?? 1) * 0.5;
+      overX = Math.max(overX, Math.abs(m.xMm) + sx - hw);
+      overY = Math.max(overY, Math.abs(m.yMm) + sy - hd);
+      overTop = Math.max(overTop, m.zMm + sz);
+      overBot = Math.max(overBot, -job.thicknessMm - (m.zMm - sz));
+    }
+    const issues: string[] = [];
+    if (overX > 0.25) issues.push(`X +${overX.toFixed(1)}mm`);
+    if (overY > 0.25) issues.push(`Y +${overY.toFixed(1)}mm`);
+    if (overTop > 0.25) issues.push(`Z Top +${overTop.toFixed(1)}mm`);
+    if (overBot > 0.25) issues.push(`Z Floor -${overBot.toFixed(1)}mm`);
+    return issues.length > 0 ? `Part exceeds CNC stock (${issues.join(", ")})` : "";
+  }, [effectiveSolidModels, job.widthMm, job.depthMm, job.thicknessMm]);
+
   const reliefHeights = useMemo(() => {
+    // Skip 409k-pixel heightfield & raycast sampling while actively modeling in Design 3D/Sketch mode!
+    if (isModel3dView) return new Float32Array(0);
     const activeSculpt = viewGridW === gridW ? sculptDelta : undefined;
+    const effSettings: ReliefSettings =
+      reliefSettings.maxZMm === effectiveMaxZMm ? reliefSettings : { ...reliefSettings, maxZMm: effectiveMaxZMm };
     const base = enablePictureMode
-      ? processReliefLayers(layers, viewGridW, viewGridH, reliefSettings, job.widthMm, job.depthMm, activeSculpt)
+      ? processReliefLayers(layers, viewGridW, viewGridH, effSettings, job.widthMm, job.depthMm, activeSculpt)
       : new Float32Array(viewGridW * viewGridH);
 
     if (enableVectorMode && resolvedVectorShapes.length > 0) {
-      const vecGrid = rasterizeVectorShapesToGrid(resolvedVectorShapes, viewGridW, viewGridH, job.widthMm, job.depthMm, reliefSettings.maxZMm);
+      const vecGrid = rasterizeVectorShapesToGrid(resolvedVectorShapes, viewGridW, viewGridH, job.widthMm, job.depthMm, effectiveMaxZMm);
       if (vecGrid) {
         const hasCarve = resolvedVectorShapes.some((s) => s.visible && s.role === "carve");
         for (let i = 0; i < base.length; i++) {
@@ -1022,13 +1405,14 @@ export default function App() {
     }
 
     if (solidCsgGeo) {
-      const solidGrid = sampleSolidToHeightfield(solidCsgGeo, viewGridW, viewGridH, job.widthMm, job.depthMm, reliefSettings.maxZMm);
+      const solidGrid = sampleSolidToHeightfield(solidCsgGeo, viewGridW, viewGridH, job.widthMm, job.depthMm, effectiveMaxZMm);
       for (let i = 0; i < base.length; i++) {
         base[i] = Math.max(base[i], solidGrid[i]);
       }
     }
     return base;
   }, [
+    isModel3dView,
     enablePictureMode,
     enableVectorMode,
     layers,
@@ -1038,13 +1422,14 @@ export default function App() {
     viewGridW,
     viewGridH,
     reliefSettings,
+    effectiveMaxZMm,
     job.widthMm,
     job.depthMm,
     sculptDelta,
   ]);
 
   const baseMask = useMemo(
-    () => computeBaseMask(reliefHeights, viewGridW, viewGridH, reliefSettings),
+    () => (reliefHeights.length === 0 ? new Uint8Array(0) : computeBaseMask(reliefHeights, viewGridW, viewGridH, reliefSettings)),
     [reliefHeights, viewGridW, viewGridH, reliefSettings]
   );
 
@@ -1081,6 +1466,34 @@ export default function App() {
     () => [...getToolsForMaterial(job.material), ...customTools],
     [job.material, customTools]
   );
+
+  // Live CNC Machinability Check (inside corners, narrow pockets vs active endmill, 3-axis undercuts)
+  const cncMachinabilityNote = useMemo(() => {
+    const toolDiam = tools[0]?.diameterMm ?? 3.175;
+    const hints: string[] = [];
+    let narrowPockets = 0;
+    let sharpPockets = 0;
+    for (const sk of resolvedVectorShapes) {
+      if (!sk.visible || sk.construction) continue;
+      if (sk.role === "carve" || sk.role === "cutout") {
+        if (Math.min(sk.widthMm, sk.heightMm) < toolDiam + 0.1) narrowPockets++;
+        if (sk.kind === "rect" && sk.role === "carve" && (sk.cornerRadiusMm || 0) < 0.1 && (sk.chamferMm || 0) < 0.1 && (!sk.dogboneMode || sk.dogboneMode === "none")) {
+          sharpPockets++;
+        }
+      }
+    }
+    if (narrowPockets > 0) hints.push(`${narrowPockets} sketch pocket(s) narrower than Ø${toolDiam.toFixed(2)}mm tool`);
+    if (sharpPockets > 0) hints.push(`${sharpPockets} sharp inside pocket(s) — consider Dogbone Relief`);
+    const undercutBodies = effectiveSolidModels.filter(
+      (m) =>
+        m.visible &&
+        !m.suppressed &&
+        m.boolOp !== "subtract" &&
+        (m.kind === "torus" || Math.abs(m.rotXDeg) > 1 || Math.abs(m.rotYDeg) > 1)
+    );
+    if (undercutBodies.length > 0) hints.push(`${undercutBodies.length} tilted/torus body may have 3-axis undercuts`);
+    return hints.join(" · ");
+  }, [resolvedVectorShapes, effectiveSolidModels, tools]);
 
   useEffect(() => {
     try {
@@ -1270,6 +1683,9 @@ export default function App() {
       Spiral3D: "3D Spiral Finishing",
       Pencil3D: "3D Pencil / Valley Cleanup",
       Drilling: "Peck Drilling (Holes)",
+      Keyhole: "Keyhole Wall Slot (Safe Retract)",
+      Surfacing: "Spoilboard / Slab Surfacing",
+      Fluted: "Fluted / Wave Panel Texture",
     };
     const nextOp: CamOperationItem = {
       id,
@@ -1431,6 +1847,7 @@ export default function App() {
     setCalcProgress(5);
     setCalcLabel("Preparing geometry...");
     const topZ = job.zZero === "top" ? 0 : job.thicknessMm;
+    const bottomZ = job.zZero === "top" ? -job.thicknessMm : 0;
     const tiltSlope = Math.tan(((reliefSettings.tiltDeg || 0) * Math.PI) / 180);
     const physicalHeights = new Array<number>(reliefHeights.length);
     for (let y = 0; y < gridH; y++) {
@@ -1438,8 +1855,9 @@ export default function App() {
       for (let x = 0; x < gridW; x++) {
         const i = y * gridW + x;
         const xMm = ((x / Math.max(1, gridW - 1)) - 0.5) * job.widthMm;
-        physicalHeights[rustY * gridW + x] =
-          topZ + reliefSettings.baseHeightMm - reliefSettings.maxZMm + reliefHeights[i] * reliefSettings.maxZMm + xMm * tiltSlope;
+        const rawZ =
+          topZ + reliefSettings.baseHeightMm - effectiveMaxZMm + reliefHeights[i] * effectiveMaxZMm + xMm * tiltSlope;
+        physicalHeights[rustY * gridW + x] = Math.max(bottomZ, Math.min(topZ, rawZ));
       }
     }
 
@@ -1456,13 +1874,31 @@ export default function App() {
       const bTool = tools.find((t) => t.number === op.toolNumber) ?? tools[0];
       const effTool: ToolPreset = { ...bTool, ...op.overrides };
 
-    const activeVectorPolys =
-      enableVectorMode && vectorShapes.length > 0
-        ? vectorShapes
-            .filter((s) => s.visible && (opStrategyForVectors(op.strategy, s.role)))
-            .map((s) => shapeToPolylineMm(s))
-            .filter((p) => p.length >= 2)
-        : [];
+    const activeVectorPolys: [number, number][][] = [];
+    const hasExplicitSketches = Boolean(op.selectedSketchIds && op.selectedSketchIds.length > 0);
+    if ((enableVectorMode || hasExplicitSketches) && (resolvedVectorShapes.length > 0 || resolvedSketchRegions.length > 0)) {
+      if (op.selectedSketchIds && op.selectedSketchIds.length > 0) {
+        for (const sid of op.selectedSketchIds) {
+          const reg = resolvedSketchRegions.find((r) => r.id === sid);
+          if (reg && reg.outer.length >= 2) {
+            activeVectorPolys.push(reg.outer);
+            continue;
+          }
+          const sh = resolvedVectorShapes.find((s) => s.id === sid);
+          if (sh) {
+            const p = shapeToPolylineMm(sh);
+            if (p.length >= 2) activeVectorPolys.push(p);
+          }
+        }
+      } else {
+        for (const s of resolvedVectorShapes) {
+          if (s.visible && !s.construction && (s.sketchPlane ?? "XY") === "XY" && opStrategyForVectors(op.strategy, s.role)) {
+            const p = shapeToPolylineMm(s);
+            if (p.length >= 2) activeVectorPolys.push(p);
+          }
+        }
+      }
+    }
     function opStrategyForVectors(strat: StrategyKey, role: VectorRole): boolean {
       if (strat === "Contour2D") return role === "cutout" || role === "carve";
       if (strat === "VCarve") return role === "vcarve" || role === "cutout";
@@ -1474,14 +1910,17 @@ export default function App() {
       let rustTp: RustToolpath | undefined;
       if (op.strategy === "Drilling") {
         const holes: Array<[number, number, number]> = [];
+        const filterSet = op.selectedSketchIds && op.selectedSketchIds.length > 0 ? new Set(op.selectedSketchIds) : null;
         for (const vs of vectorShapes) {
-          if (vs.visible && vs.kind === "circle") {
+          if (vs.visible && vs.kind === "circle" && (!filterSet || filterSet.has(vs.id))) {
             holes.push([vs.xMm, vs.yMm, Math.min(op.maxCutDepthMm, vs.depthMm || op.maxCutDepthMm)]);
           }
         }
-        for (const sm of solidModels) {
-          if (sm.visible && sm.kind === "hole") {
-            holes.push([sm.xMm, sm.yMm, Math.min(op.maxCutDepthMm, sm.heightMm)]);
+        if (!filterSet) {
+          for (const sm of solidModels) {
+            if (sm.visible && sm.kind === "hole") {
+              holes.push([sm.xMm, sm.yMm, Math.min(op.maxCutDepthMm, sm.heightMm)]);
+            }
           }
         }
         if (holes.length === 0) holes.push([0, 0, Math.min(op.maxCutDepthMm, job.thicknessMm)]);
@@ -1517,6 +1956,197 @@ export default function App() {
           spindle_rpm: effTool.rpm,
           segments,
           estimated_time_sec: (cutDist / Math.max(50, effTool.plungeMmMin)) * 60 + holes.length * 1.5,
+          total_cut_distance_mm: cutDist,
+          warnings: [],
+        };
+      } else if (op.strategy === "Keyhole") {
+        // GUARANTEED SAFE KEYHOLE SLOT MOTION: Plunge at entry -> Feed slot -> Return to entry at full depth -> Retract!
+        const safeZ = topZ + Math.max(2, exportSafeZ);
+        const depth = Math.min(job.thicknessMm - 1, Math.max(1, op.maxCutDepthMm));
+        const targetZ = topZ - depth;
+        const slots: Array<[[number, number], [number, number]]> = [];
+        for (const poly of activeVectorPolys) {
+          if (poly.length >= 2) slots.push([poly[0], poly[poly.length - 1]]);
+        }
+        if (slots.length === 0) {
+          slots.push([[0, -9], [0, 9]]);
+        }
+        const segments: RustToolpathSegment[] = [];
+        let curPos = { x: slots[0][0][0], y: slots[0][0][1], z: safeZ };
+        let cutDist = 0;
+        const emit = (rapid: boolean, nx: number, ny: number, nz: number, feed: number) => {
+          rawPts.push({ x: nx, y: ny, z: nz, rapid });
+          const end = { x: nx, y: ny, z: nz };
+          segments.push({ kind: rapid ? "Rapid" : "Linear", start: { ...curPos }, end, feed_mm_min: feed });
+          if (!rapid) cutDist += Math.hypot(nx - curPos.x, ny - curPos.y, nz - curPos.z);
+          curPos = end;
+        };
+        for (const [entry, endPt] of slots) {
+          emit(true, entry[0], entry[1], safeZ, machineProfile.maxRapidMmMin);
+          emit(false, entry[0], entry[1], targetZ, effTool.plungeMmMin);
+          emit(false, endPt[0], endPt[1], targetZ, Math.min(effTool.feedMmMin, 700));
+          // Return strictly along the slot back to the entry hole at full depth before retracting!
+          emit(false, entry[0], entry[1], targetZ, Math.min(effTool.feedMmMin, 900));
+          emit(true, entry[0], entry[1], safeZ, machineProfile.maxRapidMmMin);
+        }
+        rustTp = {
+          operation_id: op.id,
+          tool_number: effTool.number,
+          spindle_rpm: effTool.rpm,
+          segments,
+          estimated_time_sec: (cutDist / Math.max(100, effTool.feedMmMin)) * 60 + slots.length * 2,
+          total_cut_distance_mm: cutDist,
+          warnings: [],
+        };
+      } else if (op.strategy === "Surfacing") {
+        // Spoilboard Surfacing & Slab Flattening (Raster X, Raster Y, or Spiral-In)
+        const safeZ = topZ + Math.max(2, exportSafeZ);
+        let minX = -job.widthMm * 0.5, maxX = job.widthMm * 0.5, minY = -job.depthMm * 0.5, maxY = job.depthMm * 0.5;
+        if (activeVectorPolys.length > 0) {
+          let bx0 = Infinity, bx1 = -Infinity, by0 = Infinity, by1 = -Infinity;
+          for (const poly of activeVectorPolys) {
+            for (const [px, py] of poly) {
+              if (px < bx0) bx0 = px;
+              if (px > bx1) bx1 = px;
+              if (py < by0) by0 = py;
+              if (py > by1) by1 = py;
+            }
+          }
+          if (bx1 > bx0 + 5 && by1 > by0 + 5) {
+            minX = bx0; maxX = bx1; minY = by0; maxY = by1;
+          }
+        }
+        const step = Math.max(2, effTool.diameterMm * (Math.max(10, Math.min(90, effTool.stepoverPct)) / 100));
+        const totalDepth = Math.max(0.1, op.maxCutDepthMm);
+        const passStep = Math.max(0.1, Math.min(totalDepth, effTool.stepdownMm));
+        const passes = Math.max(1, Math.ceil(totalDepth / passStep));
+        const pattern = op.surfacingPattern ?? "rasterX";
+        const segments: RustToolpathSegment[] = [];
+        let curPos = { x: minX, y: minY, z: safeZ };
+        let cutDist = 0;
+        const emit = (rapid: boolean, nx: number, ny: number, nz: number, feed: number) => {
+          rawPts.push({ x: nx, y: ny, z: nz, rapid });
+          const end = { x: nx, y: ny, z: nz };
+          segments.push({ kind: rapid ? "Rapid" : "Linear", start: { ...curPos }, end, feed_mm_min: feed });
+          if (!rapid) cutDist += Math.hypot(nx - curPos.x, ny - curPos.y, nz - curPos.z);
+          curPos = end;
+        };
+        for (let p = 1; p <= passes; p++) {
+          const zCut = topZ - Math.min(totalDepth, p * passStep);
+          if (pattern === "spiral") {
+            let x0 = minX, x1 = maxX, y0 = minY, y1 = maxY;
+            emit(true, x0, y0, safeZ, machineProfile.maxRapidMmMin);
+            emit(false, x0, y0, zCut, effTool.plungeMmMin);
+            while (x1 > x0 && y1 > y0) {
+              emit(false, x1, y0, zCut, effTool.feedMmMin);
+              emit(false, x1, y1, zCut, effTool.feedMmMin);
+              emit(false, x0, y1, zCut, effTool.feedMmMin);
+              y0 += step;
+              if (y0 >= y1) break;
+              emit(false, x0, y0, zCut, effTool.feedMmMin);
+              x0 += step;
+              x1 -= step;
+              y1 -= step;
+            }
+            emit(true, curPos.x, curPos.y, safeZ, machineProfile.maxRapidMmMin);
+          } else if (pattern === "rasterY") {
+            let col = 0;
+            for (let x = minX; x <= maxX + 0.01; x = Math.min(maxX, x + step), col++) {
+              const fwd = col % 2 === 0;
+              const sy = fwd ? minY : maxY;
+              const ey = fwd ? maxY : minY;
+              if (col === 0) {
+                emit(true, x, sy, safeZ, machineProfile.maxRapidMmMin);
+                emit(false, x, sy, zCut, effTool.plungeMmMin);
+              } else {
+                emit(false, x, sy, zCut, effTool.feedMmMin);
+              }
+              emit(false, x, ey, zCut, effTool.feedMmMin);
+              if (x >= maxX - 1e-4) break;
+            }
+            emit(true, curPos.x, curPos.y, safeZ, machineProfile.maxRapidMmMin);
+          } else {
+            let row = 0;
+            for (let y = minY; y <= maxY + 0.01; y = Math.min(maxY, y + step), row++) {
+              const fwd = row % 2 === 0;
+              const sx = fwd ? minX : maxX;
+              const ex = fwd ? maxX : minX;
+              if (row === 0) {
+                emit(true, sx, y, safeZ, machineProfile.maxRapidMmMin);
+                emit(false, sx, y, zCut, effTool.plungeMmMin);
+              } else {
+                emit(false, sx, y, zCut, effTool.feedMmMin);
+              }
+              emit(false, ex, y, zCut, effTool.feedMmMin);
+              if (y >= maxY - 1e-4) break;
+            }
+            emit(true, curPos.x, curPos.y, safeZ, machineProfile.maxRapidMmMin);
+          }
+        }
+        rustTp = {
+          operation_id: op.id,
+          tool_number: effTool.number,
+          spindle_rpm: effTool.rpm,
+          segments,
+          estimated_time_sec: (cutDist / Math.max(100, effTool.feedMmMin)) * 60 + 2,
+          total_cut_distance_mm: cutDist,
+          warnings: [],
+        };
+      } else if (op.strategy === "Fluted") {
+        // Ramped Fluted / Reeded / Wave Textured Panel strokes
+        const safeZ = topZ + Math.max(2, exportSafeZ);
+        const maxD = Math.min(job.thicknessMm - 1, Math.max(0.5, op.maxCutDepthMm));
+        const rampFrac = Math.max(0.02, Math.min(0.45, (op.fluteRampPct ?? 12) / 100));
+        const strokes = activeVectorPolys.length > 0 ? activeVectorPolys : [[[-job.widthMm * 0.4, 0], [job.widthMm * 0.4, 0]] as [number, number][]];
+        const segments: RustToolpathSegment[] = [];
+        let curPos = { x: strokes[0][0][0], y: strokes[0][0][1], z: safeZ };
+        let cutDist = 0;
+        const emit = (rapid: boolean, nx: number, ny: number, nz: number, feed: number) => {
+          rawPts.push({ x: nx, y: ny, z: nz, rapid });
+          const end = { x: nx, y: ny, z: nz };
+          segments.push({ kind: rapid ? "Rapid" : "Linear", start: { ...curPos }, end, feed_mm_min: feed });
+          if (!rapid) cutDist += Math.hypot(nx - curPos.x, ny - curPos.y, nz - curPos.z);
+          curPos = end;
+        };
+        for (const poly of strokes) {
+          if (poly.length < 2) continue;
+          // Resample along polyline length for smooth ramp-in and ramp-out
+          const cumLen: number[] = [0];
+          for (let i = 1; i < poly.length; i++) {
+            cumLen.push(cumLen[i - 1] + Math.hypot(poly[i][0] - poly[i - 1][0], poly[i][1] - poly[i - 1][1]));
+          }
+          const totalL = Math.max(1, cumLen[cumLen.length - 1]);
+          const samples = Math.max(16, Math.min(60, Math.ceil(totalL / 6)));
+          const sampleAt = (dist: number): [number, number] => {
+            for (let i = 1; i < cumLen.length; i++) {
+              if (dist <= cumLen[i] || i === cumLen.length - 1) {
+                const segL = Math.max(1e-6, cumLen[i] - cumLen[i - 1]);
+                const f = Math.max(0, Math.min(1, (dist - cumLen[i - 1]) / segL));
+                return [poly[i - 1][0] + (poly[i][0] - poly[i - 1][0]) * f, poly[i - 1][1] + (poly[i][1] - poly[i - 1][1]) * f];
+              }
+            }
+            return poly[poly.length - 1];
+          };
+          const [sx, sy] = poly[0];
+          emit(true, sx, sy, safeZ, machineProfile.maxRapidMmMin);
+          for (let s = 0; s <= samples; s++) {
+            const frac = s / samples;
+            const [px, py] = sampleAt(frac * totalL);
+            let depthScale = 1;
+            if (frac < rampFrac) depthScale = Math.sin((frac / rampFrac) * Math.PI * 0.5);
+            else if (frac > 1 - rampFrac) depthScale = Math.sin(((1 - frac) / rampFrac) * Math.PI * 0.5);
+            const z = topZ - maxD * depthScale;
+            emit(false, px, py, z, effTool.feedMmMin);
+          }
+          const [ex, ey] = poly[poly.length - 1];
+          emit(true, ex, ey, safeZ, machineProfile.maxRapidMmMin);
+        }
+        rustTp = {
+          operation_id: op.id,
+          tool_number: effTool.number,
+          spindle_rpm: effTool.rpm,
+          segments,
+          estimated_time_sec: (cutDist / Math.max(100, effTool.feedMmMin)) * 60 + strokes.length * 0.6,
           total_cut_distance_mm: cutDist,
           warnings: [],
         };
@@ -1560,8 +2190,12 @@ export default function App() {
       }
       }
 
-      // Apply Ramp Entry & Holding Tabs when enabled
+      // Apply Start Depth offset (for Tapered V-Carve Inlay male plugs!) + Ramp Entry & Holding Tabs
       let finalPts = rawPts;
+      const startDepthShift = Math.max(0, op.startDepthMm ?? 0);
+      if (startDepthShift > 0.01 && finalPts.length > 0 && (op.strategy === "VCarve" || op.strategy === "Pocket2D" || op.strategy === "Contour2D")) {
+        finalPts = finalPts.map((p) => (p.rapid ? p : { ...p, z: Math.max(bottomZ, p.z - startDepthShift) }));
+      }
       if (op.rampEnabled && finalPts.length > 2) {
         const ramped: PreviewPoint[] = [finalPts[0]];
         for (let i = 1; i < finalPts.length; i++) {
@@ -1677,7 +2311,7 @@ export default function App() {
       const cutTimeSec = (cutDist / Math.max(100, effTool.feedMmMin)) * 60;
       const rapidTimeSec = (rapidDist / 4500) * 60;
 
-      if (rustTp && finalPts.length > 1 && (op.rampEnabled || op.tabsEnabled || op.restFromOpId)) {
+      if (rustTp && finalPts.length > 1 && (startDepthShift > 0.01 || op.rampEnabled || op.tabsEnabled || op.restFromOpId)) {
         const segs: RustToolpathSegment[] = [];
         for (let i = 1; i < finalPts.length; i++) {
           const a = finalPts[i - 1];
@@ -2005,25 +2639,28 @@ export default function App() {
     if (!isSculpting && ctx.brushRing) ctx.brushRing.visible = false;
   }, [sculpt3dActive, step]);
 
-  // Attach 3D TransformControls gizmo to the active solid in 3D Model mode
+  // Attach 3D TransformControls gizmo ONLY when Move/Copy (M) is active — synced live with Move dialog X/Y/Z & Rotate!
   useEffect(() => {
     const ctx = sceneObjectsRef.current;
     if (!ctx || !ctx.transformControls || !ctx.gizmoTarget) return;
-    const activeSolid = solidModels.find((m) => m.id === activeSolidId) ?? solidModels[0];
-    if (step === "layout" && designMode === "model3d" && activeSolid) {
+    const moveTarget = fusionDialog?.kind === "moveCopy" ? (fusionDialog.draftSolid ?? solidModels.find((m) => m.id === activeSolidId) ?? solidModels[0]) : null;
+    if (step === "layout" && designMode === "model3d" && !isSketchingIn3d && fusionDialog?.kind === "moveCopy" && moveTarget) {
       const topZ = job.zZero === "top" ? 0 : job.thicknessMm;
-      activeSolidRef.current = { id: activeSolid.id, topZ };
-      ctx.transformControls.setMode(
-        fusionDialog?.kind === "moveCopy" && fusionDialog.moveMode === "rotate" ? "rotate" : "translate"
+      activeSolidRef.current = { id: moveTarget.id, topZ };
+      ctx.transformControls.setMode(fusionDialog.moveMode === "rotate" ? "rotate" : "translate");
+      ctx.gizmoTarget.position.set(moveTarget.xMm, moveTarget.yMm, topZ + moveTarget.zMm);
+      ctx.gizmoTarget.rotation.set(
+        ((moveTarget.rotXDeg || 0) * Math.PI) / 180,
+        ((moveTarget.rotYDeg || 0) * Math.PI) / 180,
+        ((moveTarget.rotZDeg || 0) * Math.PI) / 180
       );
-      ctx.gizmoTarget.position.set(activeSolid.xMm, activeSolid.yMm, topZ + activeSolid.zMm);
       ctx.transformControls.attach(ctx.gizmoTarget);
     } else {
       activeSolidRef.current = { id: "", topZ: 0 };
       ctx.transformControls.detach();
     }
     needsRenderRef.current = true;
-  }, [step, designMode, activeSolidId, solidModels, job.zZero, job.thicknessMm, fusionDialog]);
+  }, [step, designMode, isSketchingIn3d, activeSolidId, solidModels, job.zZero, job.thicknessMm, fusionDialog]);
 
   const sculptingNow = useRef(false);
   const flattenTargetRef = useRef(0.5);
@@ -2147,7 +2784,34 @@ export default function App() {
       controls.enabled = !ev.value;
       if (!ev.value) {
         const { id, topZ } = activeSolidRef.current;
-        if (id) {
+        const dlg = fusionDialogRef.current;
+        if (dlg?.kind === "moveCopy" && dlg.origSolid && dlg.draftSolid) {
+          const orig = dlg.origSolid;
+          const nx = Math.round(gizmoTarget.position.x * 2) / 2;
+          const ny = Math.round(gizmoTarget.position.y * 2) / 2;
+          const nz = Math.round((gizmoTarget.position.z - topZ) * 2) / 2;
+          const nrx = Math.round(((gizmoTarget.rotation.x * 180) / Math.PI) / 5) * 5;
+          const nry = Math.round(((gizmoTarget.rotation.y * 180) / Math.PI) / 5) * 5;
+          const nrz = Math.round(((gizmoTarget.rotation.z * 180) / Math.PI) / 5) * 5;
+          setFusionDialog({
+            ...dlg,
+            moveDx: Number((nx - orig.xMm).toFixed(2)),
+            moveDy: Number((ny - orig.yMm).toFixed(2)),
+            moveDz: Number((nz - orig.zMm).toFixed(2)),
+            moveRx: Number((nrx - orig.rotXDeg).toFixed(1)),
+            moveRy: Number((nry - orig.rotYDeg).toFixed(1)),
+            moveRz: Number((nrz - orig.rotZDeg).toFixed(1)),
+            draftSolid: {
+              ...dlg.draftSolid,
+              xMm: nx,
+              yMm: ny,
+              zMm: nz,
+              rotXDeg: nrx,
+              rotYDeg: nry,
+              rotZDeg: nrz,
+            },
+          });
+        } else if (id) {
           const nx = Math.round(gizmoTarget.position.x * 2) / 2;
           const ny = Math.round(gizmoTarget.position.y * 2) / 2;
           const nz = Math.round((gizmoTarget.position.z - topZ) * 2) / 2;
@@ -2211,7 +2875,6 @@ export default function App() {
   }, []);
 
   const isSimulatingView = step === "simulate";
-  const isModel3dView = step === "layout" && designMode === "model3d";
   const clipPlanesRef = useRef<THREE.Plane[]>([]);
 
   // Update simulation cross-section clipping planes in-place (0 ms, no mesh rebuild!)
@@ -2277,7 +2940,7 @@ export default function App() {
         // True Per-Body Multi-Material Rendering when bodies have distinct Appearances!
         const previewMat = PREVIEW_MATERIALS.find((m) => m.id === previewMatId) ?? PREVIEW_MATERIALS[0];
         for (const m of visSolids) {
-          const g = buildPrimitiveGeometry(m, resolvedVectorShapes);
+          const g = buildPrimitiveGeometry(m, resolvedVectorShapes, visSolids);
           const mat = new THREE.MeshStandardMaterial({
             color: shading === "clay" ? 0xc2c8d2 : m.colorHex || previewMat.color,
             roughness: shading === "material" ? previewMat.roughness : 0.36,
@@ -2290,6 +2953,14 @@ export default function App() {
           mesh.userData = { solidId: m.id };
           dynamicGroup.add(mesh);
           pickableSolidsRef.current.push(mesh);
+          if (showVisibleEdges) {
+            const creaseLines = new THREE.LineSegments(
+              new THREE.EdgesGeometry(g, 28),
+              new THREE.LineBasicMaterial({ color: 0x0f172a, transparent: true, opacity: 0.55 })
+            );
+            creaseLines.position.set(0, 0, topZ);
+            dynamicGroup.add(creaseLines);
+          }
           if (m.id === activeSolidId) {
             ctx.reliefGeo = g;
             ctx.reliefMesh = mesh;
@@ -2343,10 +3014,18 @@ export default function App() {
           ctx.reliefGeo = solidMesh.geometry;
           ctx.reliefMesh = solidMesh;
           dynamicGroup.add(solidMesh);
+          if (showVisibleEdges) {
+            const creaseLines = new THREE.LineSegments(
+              new THREE.EdgesGeometry(solidCsgGeo, 28),
+              new THREE.LineBasicMaterial({ color: 0x0f172a, transparent: true, opacity: 0.55 })
+            );
+            creaseLines.position.set(0, 0, topZ);
+            dynamicGroup.add(creaseLines);
+          }
         }
         // Add invisible raycast hit proxies so Click-to-Select & Double-Click-to-Edit work on every body!
         for (const m of visSolids) {
-          const hg = buildPrimitiveGeometry(m, resolvedVectorShapes);
+          const hg = buildPrimitiveGeometry(m, resolvedVectorShapes, visSolids);
           const hm = new THREE.MeshBasicMaterial({ visible: false });
           const hitMesh = new THREE.Mesh(hg, hm);
           hitMesh.position.set(0, 0, topZ);
@@ -2359,7 +3038,7 @@ export default function App() {
         ? resolveSolidNode(fusionDialog.draftSolid, paramEnv)
         : effectiveSolidModels.find((m) => m.id === activeSolidId) ?? effectiveSolidModels[0];
       if (previewTarget && previewTarget.visible && !previewTarget.suppressed) {
-        const ghostGeo = buildPrimitiveGeometry(previewTarget, resolvedVectorShapes);
+        const ghostGeo = buildPrimitiveGeometry(previewTarget, resolvedVectorShapes, visSolids);
         const ghostColor =
           previewTarget.boolOp === "subtract" ? 0xf87171 : previewTarget.boolOp === "intersect" ? 0xfbbf24 : 0x38bdf8;
         const ghostMat = new THREE.MeshBasicMaterial({
@@ -2379,24 +3058,60 @@ export default function App() {
         edgeLines.position.set(0, 0, topZ);
         dynamicGroup.add(edgeLines);
 
-        // Fusion 360 Blue 3D Extrude / Pull Arrow Indicator while Operation Dialog is open
-        if (fusionDialog?.draftSolid) {
-          const arrowTopZ = topZ + previewTarget.zMm + previewTarget.heightMm * 0.5 + 8;
+        // Fusion 360 Interactive Blue/Red 3D Extrude / Pull Arrow Handle (aligned to XY/+Z, XZ/+Y, or YZ/+X!)
+        extrudeArrowHitRef.current = [];
+        if (fusionDialog?.draftSolid && (fusionDialog.kind === "createSolid" || fusionDialog.kind === "editSolid")) {
+          const isCut = previewTarget.boolOp === "subtract";
+          const dir = isCut ? -1 : 1;
+          const pPlane = previewTarget.sketchPlane ?? "XY";
+          const shaftColor = isCut ? 0xef4444 : 0x0696d7;
+          const coneColor = isCut ? 0xf87171 : 0x38bdf8;
           const arrowShaft = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.9, 0.9, 12, 16),
-            new THREE.MeshBasicMaterial({ color: 0x0696d7 })
+            new THREE.CylinderGeometry(1.1, 1.1, 14, 16),
+            new THREE.MeshBasicMaterial({ color: shaftColor })
           );
-          arrowShaft.rotation.x = Math.PI / 2;
-          arrowShaft.position.set(previewTarget.xMm, previewTarget.yMm, arrowTopZ - 4);
-          dynamicGroup.add(arrowShaft);
           const arrowCone = new THREE.Mesh(
-            new THREE.ConeGeometry(2.8, 7, 20),
-            new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+            new THREE.ConeGeometry(3.4, 8, 20),
+            new THREE.MeshBasicMaterial({ color: coneColor })
           );
-          arrowCone.rotation.x = Math.PI / 2;
-          arrowCone.position.set(previewTarget.xMm, previewTarget.yMm, arrowTopZ + 4);
-          dynamicGroup.add(arrowCone);
+          const hitCyl = new THREE.Mesh(
+            new THREE.CylinderGeometry(6.5, 6.5, 24, 12),
+            new THREE.MeshBasicMaterial({ visible: false })
+          );
+          if (pPlane === "XZ") {
+            // Horizontal extrusion along Y!
+            const tipBaseY = previewTarget.yMm + dir * (previewTarget.heightMm * 0.5);
+            arrowShaft.position.set(previewTarget.xMm, tipBaseY + dir * 7, topZ + previewTarget.zMm);
+            arrowCone.rotation.z = isCut ? Math.PI : 0;
+            arrowCone.position.set(previewTarget.xMm, tipBaseY + dir * 16, topZ + previewTarget.zMm);
+            hitCyl.position.set(previewTarget.xMm, tipBaseY + dir * 11, topZ + previewTarget.zMm);
+          } else if (pPlane === "YZ") {
+            // Horizontal extrusion along X!
+            const tipBaseX = previewTarget.xMm + dir * (previewTarget.heightMm * 0.5);
+            arrowShaft.rotation.z = Math.PI / 2;
+            arrowShaft.position.set(tipBaseX + dir * 7, previewTarget.yMm, topZ + previewTarget.zMm);
+            arrowCone.rotation.z = isCut ? Math.PI / 2 : -Math.PI / 2;
+            arrowCone.position.set(tipBaseX + dir * 16, previewTarget.yMm, topZ + previewTarget.zMm);
+            hitCyl.rotation.z = Math.PI / 2;
+            hitCyl.position.set(tipBaseX + dir * 11, previewTarget.yMm, topZ + previewTarget.zMm);
+          } else {
+            // Vertical extrusion along Z (XY plane)
+            const tipBaseZ = topZ + previewTarget.zMm + dir * (previewTarget.heightMm * 0.5);
+            arrowShaft.rotation.x = Math.PI / 2;
+            arrowShaft.position.set(previewTarget.xMm, previewTarget.yMm, tipBaseZ + dir * 7);
+            arrowCone.rotation.x = isCut ? -Math.PI / 2 : Math.PI / 2;
+            arrowCone.position.set(previewTarget.xMm, previewTarget.yMm, tipBaseZ + dir * 16);
+            hitCyl.rotation.x = Math.PI / 2;
+            hitCyl.position.set(previewTarget.xMm, previewTarget.yMm, tipBaseZ + dir * 11);
+          }
+          arrowShaft.userData = { isExtrudeArrow: true, baseColor: shaftColor };
+          arrowCone.userData = { isExtrudeArrow: true, baseColor: coneColor };
+          hitCyl.userData = { isExtrudeArrow: true };
+          dynamicGroup.add(arrowShaft, arrowCone, hitCyl);
+          extrudeArrowHitRef.current.push(hitCyl, arrowShaft, arrowCone);
         }
+      } else {
+        extrudeArrowHitRef.current = [];
       }
 
       // Translucent CNC Stock & Clearance Envelope Overlay
@@ -2420,139 +3135,306 @@ export default function App() {
         dynamicGroup.add(sEdges);
       }
 
-      // Render visible 2D sketches in Solid view (clickable to select & press E to extrude!)
-      for (const vs of resolvedVectorShapes) {
+      // Helper: map 2D sketch (u, v) onto its exact 3D plane (XY, XZ Front, or YZ Right)
+      const sketchPtTo3d = (u: number, v: number, plane: SketchPlaneAxis, off: number, nudge: number) =>
+        plane === "XZ"
+          ? new THREE.Vector3(u, off + nudge, topZ + v)
+          : plane === "YZ"
+          ? new THREE.Vector3(off + nudge, u, topZ + v)
+          : new THREE.Vector3(u, v, topZ + off + nudge);
+
+      // Render visible 2D sketch outlines + decomposed non-overlapping Fusion planar regions (XY, XZ, & YZ!)
+      for (let idx = 0; idx < resolvedVectorShapes.length; idx++) {
+        const vs = resolvedVectorShapes[idx];
         if (!vs.visible) continue;
         const pts2d = shapeToPolylineMm(vs);
         if (pts2d.length < 2) continue;
-        const zPlane = topZ + (vs.sketchZMm ?? 0) + 0.18;
-        const pts3d = pts2d.map(([x, y]) => new THREE.Vector3(x, y, zPlane));
+        const pAxis: SketchPlaneAxis = vs.sketchPlane ?? "XY";
+        const pOff = vs.sketchZMm ?? 0;
+        const pts3d = pts2d.map(([u, v]) => sketchPtTo3d(u, v, pAxis, pOff, 0.38));
         const skGeo = new THREE.BufferGeometry().setFromPoints(pts3d);
         const isSel = vs.id === activeVectorId;
         const skMat = new THREE.LineBasicMaterial({
-          color: vs.construction ? 0xf59e0b : isSel ? 0x38bdf8 : 0x60a5fa,
+          color: vs.construction ? 0xf59e0b : isSel ? 0x38bdf8 : pAxis === "XZ" ? 0x06b6d4 : pAxis === "YZ" ? 0xec4899 : 0x60a5fa,
           transparent: true,
-          opacity: isSel ? 1.0 : 0.8,
+          opacity: isSel ? 1.0 : 0.88,
         });
-        const isOpen = vs.kind === "polyline" || vs.kind === "arc" || vs.kind === "spline";
-        const skObj = isOpen ? new THREE.Line(skGeo, skMat) : new THREE.LineLoop(skGeo, skMat);
-        skObj.userData = { sketchId: vs.id };
+        const closed = isClosedSketchShape(vs);
+        const skObj = closed ? new THREE.LineLoop(skGeo, skMat) : new THREE.Line(skGeo, skMat);
+        skObj.renderOrder = 32 + idx;
+        skObj.userData = { sketchId: vs.id, sketchName: vs.name, sketchArea: 1e9 };
         dynamicGroup.add(skObj);
         pickableSketchesRef.current.push(skObj);
       }
 
-      // Render Fusion Origin Planes (XY / XZ / YZ) when Origin visibility is enabled OR when picking a Sketch Plane!
+      // Render every decomposed SketchRegion as its own crisp, non-overlapping clickable & extrudable 3D profile face!
+      for (let idx = 0; idx < resolvedSketchRegions.length; idx++) {
+        const reg = resolvedSketchRegions[idx];
+        if (reg.outer.length < 3) continue;
+        const pAxis: SketchPlaneAxis = reg.sketchPlane ?? "XY";
+        const zStagger = idx * 0.015;
+        const isSel = reg.id === activeVectorId || selectedRegionIds.includes(reg.id);
+        try {
+          const shape2d = new THREE.Shape();
+          shape2d.moveTo(reg.outer[0][0], reg.outer[0][1]);
+          for (let pi = 1; pi < reg.outer.length; pi++) {
+            shape2d.lineTo(reg.outer[pi][0], reg.outer[pi][1]);
+          }
+          shape2d.closePath();
+
+          for (const hLoop of reg.holes) {
+            if (hLoop.length < 3) continue;
+            const hole = new THREE.Path();
+            hole.moveTo(hLoop[0][0], hLoop[0][1]);
+            for (let pi = 1; pi < hLoop.length; pi++) {
+              hole.lineTo(hLoop[pi][0], hLoop[pi][1]);
+            }
+            hole.closePath();
+            shape2d.holes.push(hole);
+          }
+
+          const fillGeo = new THREE.ShapeGeometry(shape2d);
+          const fillMat = new THREE.MeshBasicMaterial({
+            color: isSel ? 0x0696d7 : pAxis === "XZ" ? 0x06b6d4 : pAxis === "YZ" ? 0xec4899 : 0x38bdf8,
+            transparent: true,
+            opacity: isSel ? 0.38 : 0.16,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+            polygonOffset: true,
+            polygonOffsetFactor: -2,
+            polygonOffsetUnits: -2,
+          });
+          const fillMesh = new THREE.Mesh(fillGeo, fillMat);
+          if (pAxis === "XZ") {
+            fillMesh.rotation.set(Math.PI / 2, 0, 0);
+            fillMesh.position.set(0, reg.sketchZMm + 0.15 + zStagger, topZ);
+          } else if (pAxis === "YZ") {
+            fillMesh.rotation.set(Math.PI / 2, 0, Math.PI / 2);
+            fillMesh.position.set(reg.sketchZMm + 0.15 + zStagger, 0, topZ);
+          } else {
+            fillMesh.position.set(0, 0, topZ + reg.sketchZMm + 0.30 + zStagger);
+          }
+          fillMesh.renderOrder = 20 + idx;
+          fillMesh.userData = {
+            sketchId: reg.id,
+            sketchName: reg.name,
+            isSketchFill: true,
+            sketchArea: reg.area,
+            baseOpacity: isSel ? 0.38 : 0.16,
+          };
+          dynamicGroup.add(fillMesh);
+          pickableSketchesRef.current.push(fillMesh);
+
+          // Highlight selected derived intersection/split region perimeter in bright sky blue!
+          if (isSel && reg.isDerivedRegion) {
+            const borderPts = reg.outer.map(([u, v]) => sketchPtTo3d(u, v, pAxis, reg.sketchZMm, 0.42 + zStagger));
+            const borderGeo = new THREE.BufferGeometry().setFromPoints(borderPts);
+            const borderLoop = new THREE.LineLoop(
+              borderGeo,
+              new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 1.0 })
+            );
+            borderLoop.renderOrder = 40 + idx;
+            dynamicGroup.add(borderLoop);
+          }
+        } catch {
+          // ignore self-intersecting fallback
+        }
+      }
+
+      // Render Fusion Origin Planes (XY / XZ / YZ) with DISTINCT high-contrast colors so every plane is unmistakable!
       pickablePlanesRef.current = [];
       const pickingSketchPlane = fusionDialog?.kind === "sketchPlane";
       if (originVis.master || pickingSketchPlane) {
-        const pSize = Math.min(job.widthMm, job.depthMm) * (pickingSketchPlane ? 0.52 : 0.45);
+        const pSize = Math.min(job.widthMm, job.depthMm) * (pickingSketchPlane ? 0.54 : 0.45);
         const makePlane = (
           rx: number,
           ry: number,
           zOff: number,
           color: number,
           label: string,
-          sketchZ: number
+          sketchZ: number,
+          sizeScale = 1.0,
+          planeAxis: SketchPlaneAxis = "XY"
         ) => {
-          const pg = new THREE.PlaneGeometry(pSize, pSize);
+          const pg = new THREE.PlaneGeometry(pSize * sizeScale, pSize * sizeScale);
           const pm = new THREE.MeshBasicMaterial({
             color,
             transparent: true,
-            opacity: pickingSketchPlane ? 0.24 : 0.16,
+            opacity: pickingSketchPlane ? 0.28 : 0.16,
             side: THREE.DoubleSide,
             depthWrite: false,
           });
           const meshP = new THREE.Mesh(pg, pm);
           meshP.rotation.set(rx, ry, 0);
           meshP.position.set(0, 0, topZ + zOff);
-          meshP.userData = {
-            isPickableSketchPlane: pickingSketchPlane,
-            sketchPlaneZ: sketchZ,
-            sketchPlaneLabel: label,
-            baseColor: color,
-            baseOpacity: pickingSketchPlane ? 0.24 : 0.16,
-          };
-          dynamicGroup.add(meshP);
-          if (pickingSketchPlane) pickablePlanesRef.current.push(meshP);
           const pe = new THREE.LineSegments(
             new THREE.EdgesGeometry(pg),
-            new THREE.LineBasicMaterial({ color, transparent: true, opacity: pickingSketchPlane ? 0.92 : 0.7 })
+            new THREE.LineBasicMaterial({ color, transparent: true, opacity: pickingSketchPlane ? 0.95 : 0.72 })
           );
           pe.rotation.set(rx, ry, 0);
           pe.position.set(0, 0, topZ + zOff);
+          meshP.userData = {
+            isPickableSketchPlane: pickingSketchPlane,
+            sketchPlaneZ: sketchZ,
+            sketchPlaneAxis: planeAxis,
+            sketchPlaneLabel: label,
+            baseColor: color,
+            baseOpacity: pickingSketchPlane ? 0.28 : 0.16,
+            edgeLine: pe,
+          };
+          dynamicGroup.add(meshP);
+          if (pickingSketchPlane) pickablePlanesRef.current.push(meshP);
           dynamicGroup.add(pe);
         };
         if (originVis.xy || pickingSketchPlane) {
-          makePlane(0, 0, 0, 0xf59e0b, "XY Top Plane (Z = 0.0 mm)", 0);
+          // Gold / Amber — Top of Stock (Z = 0)
+          makePlane(0, 0, 0, 0xf59e0b, "XY Top of Stock (Z = 0.0 mm)", 0, 1.0, "XY");
         }
         if (pickingSketchPlane) {
-          makePlane(0, 0, -job.thicknessMm, 0xfbbf24, `XY Floor Plane (Z = ${(-job.thicknessMm).toFixed(1)} mm)`, -job.thicknessMm);
+          // Violet / Purple — Midplane (Z = -thickness/2)
+          makePlane(
+            0,
+            0,
+            -job.thicknessMm * 0.5,
+            0xa855f7,
+            `XY Midplane (Z = ${(-job.thicknessMm * 0.5).toFixed(1)} mm)`,
+            Number((-job.thicknessMm * 0.5).toFixed(2)),
+            0.92,
+            "XY"
+          );
+          // Coral / Rose Red — Stock Floor (Z = -thickness)
+          makePlane(
+            0,
+            0,
+            -job.thicknessMm,
+            0xf43f5e,
+            `XY Stock Floor (Z = ${(-job.thicknessMm).toFixed(1)} mm)`,
+            -job.thicknessMm,
+            1.0,
+            "XY"
+          );
         }
         if (originVis.xz || pickingSketchPlane) {
-          makePlane(Math.PI / 2, 0, 0, 0x38bdf8, "XZ Front Plane (Z = 0.0 mm)", 0);
+          // Cyan / Sky Blue — XZ Front Vertical Plane (Y = 0)
+          makePlane(Math.PI / 2, 0, 0, 0x06b6d4, "XZ Front Vertical Plane (Y = 0.0 mm)", 0, 0.96, "XZ");
         }
         if (originVis.yz || pickingSketchPlane) {
-          makePlane(0, Math.PI / 2, 0, 0x4ade80, "YZ Right Plane (Z = 0.0 mm)", 0);
+          // Magenta / Pink — YZ Right Vertical Plane (X = 0)
+          makePlane(0, Math.PI / 2, 0, 0xec4899, "YZ Right Vertical Plane (X = 0.0 mm)", 0, 0.96, "YZ");
         }
-        // Make EVERY visible solid body's top face clickable in 3D when picking a sketch plane!
+        // Make EVERY visible solid body's top face clickable in 3D with distinct Emerald/Teal/Lime colors!
         if (pickingSketchPlane) {
+          const bodyFacePalette = [0x22c55e, 0x14b8a6, 0x84cc16, 0x10b981];
+          let bodyIdx = 0;
           for (const body of effectiveSolidModels) {
             if (!body.visible || body.suppressed || body.boolOp === "subtract") continue;
+            const faceCol = bodyFacePalette[bodyIdx++ % bodyFacePalette.length];
             const faceZ = Number((body.zMm + body.heightMm * 0.5).toFixed(2));
             const fg = new THREE.PlaneGeometry(body.widthMm, body.depthMm);
             const fm = new THREE.MeshBasicMaterial({
-              color: 0x22c55e,
+              color: faceCol,
               transparent: true,
-              opacity: 0.28,
+              opacity: 0.34,
               side: THREE.DoubleSide,
               depthWrite: false,
             });
             const fMesh = new THREE.Mesh(fg, fm);
             fMesh.position.set(body.xMm, body.yMm, topZ + faceZ + 0.25);
+            const fe = new THREE.LineSegments(
+              new THREE.EdgesGeometry(fg),
+              new THREE.LineBasicMaterial({ color: faceCol, transparent: true, opacity: 0.95 })
+            );
+            fe.position.set(body.xMm, body.yMm, topZ + faceZ + 0.26);
             fMesh.userData = {
               isPickableSketchPlane: true,
               sketchPlaneZ: faceZ,
               sketchPlaneLabel: `${body.name} Top Face (Z = ${faceZ} mm)`,
-              baseColor: 0x22c55e,
-              baseOpacity: 0.28,
+              baseColor: faceCol,
+              baseOpacity: 0.34,
+              edgeLine: fe,
             };
             dynamicGroup.add(fMesh);
             pickablePlanesRef.current.push(fMesh);
-            const fe = new THREE.LineSegments(
-              new THREE.EdgesGeometry(fg),
-              new THREE.LineBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.9 })
-            );
-            fe.position.set(body.xMm, body.yMm, topZ + faceZ + 0.26);
             dynamicGroup.add(fe);
           }
         }
       }
 
-      // Render user Construction Offset Planes (clickable when picking a Sketch Plane!)
-      for (const cp of constructionPlanes) {
+      // Render user Construction Offset Planes with distinct Electric Orange / Indigo / Yellow hues!
+      const cpPalette = [0xfb923c, 0x38bdf8, 0xe879f9, 0xfacc15];
+      for (let cpi = 0; cpi < constructionPlanes.length; cpi++) {
+        const cp = constructionPlanes[cpi];
         if (!cp.visible && !pickingSketchPlane) continue;
-        const pg = new THREE.PlaneGeometry(job.widthMm * 0.85, job.depthMm * 0.85);
+        const cpCol = cpPalette[cpi % cpPalette.length];
+        const cpW = cp.axis === "YZ" ? job.depthMm * 0.85 : job.widthMm * 0.85;
+        const cpH = cp.axis === "XY" ? job.depthMm * 0.85 : Math.max(40, job.thicknessMm * 3);
+        const pg = new THREE.PlaneGeometry(cpW, cpH);
         const pm = new THREE.MeshBasicMaterial({
-          color: 0xf59e0b,
+          color: cpCol,
           transparent: true,
-          opacity: pickingSketchPlane ? 0.22 : 0.1,
+          opacity: pickingSketchPlane ? 0.26 : 0.1,
           side: THREE.DoubleSide,
           depthWrite: false,
         });
         const meshP = new THREE.Mesh(pg, pm);
-        meshP.position.set(0, 0, topZ + cp.offsetMm);
+        const pe = new THREE.LineSegments(
+          new THREE.EdgesGeometry(pg),
+          new THREE.LineBasicMaterial({ color: cpCol, transparent: true, opacity: pickingSketchPlane ? 0.9 : 0.7 })
+        );
+        if (cp.axis === "XZ") {
+          meshP.rotation.set(Math.PI / 2, 0, 0);
+          meshP.position.set(0, cp.offsetMm, topZ);
+          pe.rotation.set(Math.PI / 2, 0, 0);
+          pe.position.set(0, cp.offsetMm, topZ);
+        } else if (cp.axis === "YZ") {
+          meshP.rotation.set(Math.PI / 2, 0, Math.PI / 2);
+          meshP.position.set(cp.offsetMm, 0, topZ);
+          pe.rotation.set(Math.PI / 2, 0, Math.PI / 2);
+          pe.position.set(cp.offsetMm, 0, topZ);
+        } else {
+          meshP.position.set(0, 0, topZ + cp.offsetMm);
+          pe.position.set(0, 0, topZ + cp.offsetMm);
+        }
+        const axisLbl = cp.axis === "XZ" ? "Y" : cp.axis === "YZ" ? "X" : "Z";
         meshP.userData = {
           isPickableSketchPlane: pickingSketchPlane,
           sketchPlaneZ: cp.offsetMm,
-          sketchPlaneLabel: `${cp.name} (Z = ${cp.offsetMm.toFixed(1)} mm)`,
-          baseColor: 0xf59e0b,
-          baseOpacity: pickingSketchPlane ? 0.22 : 0.1,
+          sketchPlaneAxis: cp.axis,
+          sketchPlaneLabel: `${cp.name} (${cp.axis} · ${axisLbl} = ${cp.offsetMm.toFixed(1)} mm)`,
+          baseColor: cpCol,
+          baseOpacity: pickingSketchPlane ? 0.26 : 0.1,
+          edgeLine: pe,
         };
         dynamicGroup.add(meshP);
         if (pickingSketchPlane) pickablePlanesRef.current.push(meshP);
-        const pe = new THREE.LineSegments(new THREE.EdgesGeometry(pg), new THREE.LineBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.7 }));
-        pe.position.set(0, 0, topZ + cp.offsetMm);
         dynamicGroup.add(pe);
+      }
+
+      // Render 2-Point 3D Measure Tool Pins & Connecting Line
+      if (fusionDialog?.kind === "measure" && measurePoints.length > 0) {
+        for (let mi = 0; mi < measurePoints.length; mi++) {
+          const [mx, my, mz] = measurePoints[mi];
+          const pin = new THREE.Mesh(
+            new THREE.SphereGeometry(2.1, 16, 16),
+            new THREE.MeshBasicMaterial({ color: mi === 0 ? 0xfbbf24 : 0x4ade80, depthTest: false })
+          );
+          pin.position.set(mx, my, topZ + mz);
+          pin.renderOrder = 999;
+          dynamicGroup.add(pin);
+        }
+        if (measurePoints.length >= 2) {
+          const [a, b] = measurePoints;
+          const mGeo = new THREE.BufferGeometry().setFromPoints([
+            new THREE.Vector3(a[0], a[1], topZ + a[2]),
+            new THREE.Vector3(b[0], b[1], topZ + b[2]),
+          ]);
+          const mLine = new THREE.Line(
+            mGeo,
+            new THREE.LineBasicMaterial({ color: 0x38bdf8, depthTest: false })
+          );
+          mLine.renderOrder = 998;
+          dynamicGroup.add(mLine);
+        }
       }
 
       needsRenderRef.current = true;
@@ -2565,17 +3447,26 @@ export default function App() {
     const mh = useCarved ? activeCarved.h : viewGridH;
 
     const tiltSlope = Math.tan(((reliefSettings.tiltDeg || 0) * Math.PI) / 180);
+    const reliefFloorZ = Math.max(
+      bottomZ,
+      Math.min(topZ, topZ + reliefSettings.baseHeightMm - effectiveMaxZMm)
+    );
+    const activeBaseMask = useCarved ? undefined : baseMask;
+    // When Base Removal is active, close the isolated 3D relief at its carved relief floor (not down to bottomZ),
+    // so removing the flat background doesn't extrude a full-stock-height pedestal underneath the relief.
+    const meshBottomZ = activeBaseMask ? reliefFloorZ : bottomZ;
     const getZ = (i: number) => {
       if (useCarved) {
         const col = i % mw;
         const row = (i - col) / mw;
         const dexelIdx = (mh - 1 - row) * mw + col;
-        return activeCarved.heights[dexelIdx] ?? topZ;
+        return Math.max(bottomZ, Math.min(topZ, activeCarved.heights[dexelIdx] ?? topZ));
       }
       const normH = reliefHeights[i] ?? 0;
       const col = i % mw;
       const xMm = ((col / Math.max(1, mw - 1)) - 0.5) * job.widthMm;
-      return topZ + reliefSettings.baseHeightMm - reliefSettings.maxZMm + normH * reliefSettings.maxZMm + xMm * tiltSlope;
+      const rawZ = topZ + reliefSettings.baseHeightMm - effectiveMaxZMm + normH * effectiveMaxZMm + xMm * tiltSlope;
+      return Math.max(meshBottomZ, Math.min(topZ, rawZ));
     };
     const getNormH = (i: number) => {
       if (useCarved) {
@@ -2583,7 +3474,7 @@ export default function App() {
         const row = (i - col) / mw;
         const dexelIdx = (mh - 1 - row) * mw + col;
         const z = activeCarved.heights[dexelIdx] ?? topZ;
-        return Math.max(0, Math.min(1, (z - (topZ - reliefSettings.maxZMm)) / Math.max(0.1, reliefSettings.maxZMm)));
+        return Math.max(0, Math.min(1, (z - (topZ - effectiveMaxZMm)) / Math.max(0.1, effectiveMaxZMm)));
       }
       return reliefHeights[i] ?? 0;
     };
@@ -2601,8 +3492,10 @@ export default function App() {
             const rIdx = ry * gridW + rx;
             const normH = reliefHeights[rIdx] ?? 0;
             const xMm = ((col / Math.max(1, mw - 1)) - 0.5) * job.widthMm;
-            const targetZ =
-              topZ + reliefSettings.baseHeightMm - reliefSettings.maxZMm + normH * reliefSettings.maxZMm + xMm * tiltSlope;
+            const targetZ = Math.max(
+              bottomZ,
+              Math.min(topZ, topZ + reliefSettings.baseHeightMm - effectiveMaxZMm + normH * effectiveMaxZMm + xMm * tiltSlope)
+            );
             const diff = carvedZ - targetZ;
             if (diff > 0.35) return [0.22, 0.52, 0.96]; // Blue = Uncut stock
             if (diff < -0.15) return [0.95, 0.24, 0.24]; // Red = Gouge / overcut
@@ -2617,12 +3510,12 @@ export default function App() {
       job.depthMm,
       mw,
       mh,
-      bottomZ,
+      meshBottomZ,
       getZ,
       getNormH,
       shading,
       previewMat.color,
-      useCarved ? undefined : baseMask,
+      activeBaseMask,
       heatmapColorFn
     );
 
@@ -2654,12 +3547,25 @@ export default function App() {
     if (shading === "wireframe") {
       const wireW = Math.min(mw, 72);
       const wireH = Math.max(16, Math.round((wireW * mh) / Math.max(1, mw)));
+      const wireMask = activeBaseMask
+        ? (() => {
+            const m = new Uint8Array(wireW * wireH);
+            for (let wr = 0; wr < wireH; wr++) {
+              const sr = Math.min(mh - 1, Math.round((wr / Math.max(1, wireH - 1)) * (mh - 1)));
+              for (let wc = 0; wc < wireW; wc++) {
+                const sc = Math.min(mw - 1, Math.round((wc / Math.max(1, wireW - 1)) * (mw - 1)));
+                m[wr * wireW + wc] = activeBaseMask[sr * mw + sc];
+              }
+            }
+            return m;
+          })()
+        : undefined;
       const wireGeo = buildSolidStockGeometry(
         job.widthMm,
         job.depthMm,
         wireW,
         wireH,
-        bottomZ,
+        meshBottomZ,
         (idx) => {
           const wc = idx % wireW;
           const wr = (idx - wc) / wireW;
@@ -2675,7 +3581,8 @@ export default function App() {
           return getNormH(sr * mw + sc);
         },
         "clay",
-        previewMat.color
+        previewMat.color,
+        wireMask
       );
       const wireMat = new THREE.MeshBasicMaterial({
         color: activeTheme.accentSecondary,
@@ -2689,17 +3596,19 @@ export default function App() {
 
     // Optional Semi-Transparent Target Design Overlay in Simulation
     if (useCarved && step === "simulate" && simTargetOverlay) {
+      const targetBottomZ = baseMask ? reliefFloorZ : bottomZ;
       const targetGeo = buildSolidStockGeometry(
         job.widthMm,
         job.depthMm,
         gridW,
         gridH,
-        bottomZ,
+        targetBottomZ,
         (i) => {
           const normH = reliefHeights[i] ?? 0;
           const col = i % gridW;
           const xMm = ((col / Math.max(1, gridW - 1)) - 0.5) * job.widthMm;
-          return topZ + reliefSettings.baseHeightMm - reliefSettings.maxZMm + normH * reliefSettings.maxZMm + xMm * tiltSlope;
+          const rawZ = topZ + reliefSettings.baseHeightMm - effectiveMaxZMm + normH * effectiveMaxZMm + xMm * tiltSlope;
+          return Math.max(targetBottomZ, Math.min(topZ, rawZ));
         },
         (i) => reliefHeights[i] ?? 0,
         "clay",
@@ -2726,7 +3635,7 @@ export default function App() {
     reliefHeights,
     viewGridW,
     viewGridH,
-    reliefSettings.maxZMm,
+    effectiveMaxZMm,
     reliefSettings.baseHeightMm,
     reliefSettings.tiltDeg,
     baseMask,
@@ -2744,11 +3653,15 @@ export default function App() {
     isModel3dView ? effectiveSolidModels : null,
     isModel3dView ? activeSolidId : "",
     isModel3dView ? resolvedVectorShapes : null,
+    isModel3dView ? resolvedSketchRegions : null,
     isModel3dView ? activeVectorId : "",
+    isModel3dView ? selectedRegionIds : null,
     isModel3dView ? fusionDialog : null,
     isModel3dView ? originVis : null,
     isModel3dView ? constructionPlanes : null,
     isModel3dView ? showStockOverlay : false,
+    isModel3dView ? showVisibleEdges : true,
+    isModel3dView && fusionDialog?.kind === "measure" ? measurePoints : null,
   ]);
 
   // 2b. Static / Semi-static 3D Overlays (Stock wire, Clamps, Axes, Grid, Toolpath lines)
@@ -2906,23 +3819,117 @@ export default function App() {
     }
   };
 
-  const setCameraPreset = (preset: "iso" | "top" | "front" | "side") => {
+  const setCameraPreset = (preset: "iso" | "top" | "bottom" | "front" | "back" | "left" | "side") => {
     const ctx = sceneObjectsRef.current;
     if (!ctx) return;
+    if (cameraAnimRafRef.current) {
+      cancelAnimationFrame(cameraAnimRafRef.current);
+      cameraAnimRafRef.current = 0;
+    }
     const maxDim = Math.max(job.widthMm, job.depthMm, 100);
     const tz = job.zZero === "top" ? -job.thicknessMm * 0.25 : job.thicknessMm * 0.5;
-    ctx.controls.target.set(0, 0, tz);
-    if (preset === "iso") ctx.camera.position.set(maxDim * 0.9, -maxDim * 1.05, maxDim * 0.85);
-    else if (preset === "top") ctx.camera.position.set(0, -0.01, maxDim * 1.55);
-    else if (preset === "front") ctx.camera.position.set(0, -maxDim * 1.55, tz + maxDim * 0.15);
-    else ctx.camera.position.set(maxDim * 1.55, 0, tz + maxDim * 0.15);
-    ctx.controls.update();
-    needsRenderRef.current = true;
+    const endTarget = new THREE.Vector3(0, 0, tz);
+    const endPos =
+      preset === "iso"
+        ? new THREE.Vector3(maxDim * 0.9, -maxDim * 1.05, maxDim * 0.85)
+        : preset === "top"
+        ? new THREE.Vector3(0, -0.01, maxDim * 1.55)
+        : preset === "bottom"
+        ? new THREE.Vector3(0, 0.01, -maxDim * 1.55)
+        : preset === "front"
+        ? new THREE.Vector3(0, -maxDim * 1.55, tz + maxDim * 0.12)
+        : preset === "back"
+        ? new THREE.Vector3(0, maxDim * 1.55, tz + maxDim * 0.12)
+        : preset === "left"
+        ? new THREE.Vector3(-maxDim * 1.55, 0, tz + maxDim * 0.12)
+        : new THREE.Vector3(maxDim * 1.55, 0, tz + maxDim * 0.12);
+
+    const startPos = ctx.camera.position.clone();
+    const startTarget = ctx.controls.target.clone();
+    const startTime = performance.now();
+    const durationMs = 240;
+
+    const animateStep = (now: number) => {
+      const t = Math.min(1, (now - startTime) / durationMs);
+      // Cubic ease-out like Autodesk Fusion ViewCube transitions
+      const ease = 1 - Math.pow(1 - t, 3);
+      ctx.camera.position.lerpVectors(startPos, endPos, ease);
+      ctx.controls.target.lerpVectors(startTarget, endTarget, ease);
+      ctx.controls.update();
+      needsRenderRef.current = true;
+      if (t < 1) {
+        cameraAnimRafRef.current = requestAnimationFrame(animateStep);
+      } else {
+        cameraAnimRafRef.current = 0;
+      }
+    };
+    cameraAnimRafRef.current = requestAnimationFrame(animateStep);
+  };
+
+  // True Bounding-Box Camera Fit (frames all visible 3D bodies & 2D sketches, falling back to stock when empty!)
+  const fitCameraToDesign = () => {
+    const ctx = sceneObjectsRef.current;
+    if (!ctx) return;
+    const topZ = job.zZero === "top" ? 0 : job.thicknessMm;
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    const expand = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => {
+      if (x0 < minX) minX = x0;
+      if (x1 > maxX) maxX = x1;
+      if (y0 < minY) minY = y0;
+      if (y1 > maxY) maxY = y1;
+      if (z0 < minZ) minZ = z0;
+      if (z1 > maxZ) maxZ = z1;
+    };
+    for (const m of effectiveSolidModels) {
+      if (!m.visible || m.suppressed) continue;
+      const hw = m.widthMm * (m.scaleX ?? 1) * 0.5;
+      const hd = m.depthMm * (m.scaleY ?? 1) * 0.5;
+      const hh = m.heightMm * (m.scaleZ ?? 1) * 0.5;
+      expand(m.xMm - hw, m.xMm + hw, m.yMm - hd, m.yMm + hd, topZ + m.zMm - hh, topZ + m.zMm + hh);
+    }
+    for (const sk of resolvedVectorShapes) {
+      if (!sk.visible) continue;
+      const hw = sk.widthMm * 0.5;
+      const hd = sk.heightMm * 0.5;
+      const z = topZ + (sk.sketchZMm ?? 0);
+      expand(sk.xMm - hw, sk.xMm + hw, sk.yMm - hd, sk.yMm + hd, z - 1, z + 1);
+    }
+    if (!Number.isFinite(minX)) {
+      setCameraPreset("iso");
+      return;
+    }
+    if (cameraAnimRafRef.current) {
+      cancelAnimationFrame(cameraAnimRafRef.current);
+      cameraAnimRafRef.current = 0;
+    }
+    const cx = (minX + maxX) * 0.5;
+    const cy = (minY + maxY) * 0.5;
+    const cz = (minZ + maxZ) * 0.5;
+    const radius = Math.max(25, Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) * 0.5);
+    const fovRad = ((ctx.camera.fov || 45) * Math.PI) / 180;
+    const dist = (radius / Math.sin(fovRad * 0.5)) * 1.15;
+    const endTarget = new THREE.Vector3(cx, cy, cz);
+    const dir = new THREE.Vector3(0.62, -0.74, 0.58).normalize();
+    const endPos = endTarget.clone().addScaledVector(dir, dist);
+    const startPos = ctx.camera.position.clone();
+    const startTarget = ctx.controls.target.clone();
+    const startTime = performance.now();
+    const animateStep = (now: number) => {
+      const t = Math.min(1, (now - startTime) / 240);
+      const ease = 1 - Math.pow(1 - t, 3);
+      ctx.camera.position.lerpVectors(startPos, endPos, ease);
+      ctx.controls.target.lerpVectors(startTarget, endTarget, ease);
+      ctx.controls.update();
+      needsRenderRef.current = true;
+      if (t < 1) cameraAnimRafRef.current = requestAnimationFrame(animateStep);
+      else cameraAnimRafRef.current = 0;
+    };
+    cameraAnimRafRef.current = requestAnimationFrame(animateStep);
   };
 
   const handleSaveProject = async () => {
     const payload = {
-      version: 1,
+      version: 2,
       job,
       reliefSettings,
       layers: layers.map((l) => ({
@@ -2934,6 +3941,8 @@ export default function App() {
       cutProfiles,
       vectorShapes,
       solidModels,
+      constructionPlanes,
+      userParams,
       exportSettings: { dialect, gcodeExt, exportSafeZ, exportEmitM6, exportProgramName },
     };
     const json = JSON.stringify(payload);
@@ -2985,6 +3994,12 @@ export default function App() {
       if (Array.isArray(parsed.solidModels)) {
         setSolidModels(parsed.solidModels);
         setActiveSolidId(parsed.solidModels[0]?.id ?? "");
+      }
+      if (Array.isArray(parsed.constructionPlanes)) {
+        setConstructionPlanes(parsed.constructionPlanes);
+      }
+      if (Array.isArray(parsed.userParams) && parsed.userParams.length > 0) {
+        setUserParams(parsed.userParams);
       }
       if (parsed.exportSettings) {
         if (parsed.exportSettings.dialect) setDialect(parsed.exportSettings.dialect);
@@ -3224,6 +4239,8 @@ export default function App() {
 
   const handleConfirmSetup = (finalJob: JobConfig) => {
     setJob(finalJob);
+    const clampedMaxZ = Math.max(0.5, Number((finalJob.thicknessMm - 0.5).toFixed(2)));
+    setReliefSettings((s) => (s.maxZMm > clampedMaxZ ? { ...s, maxZMm: clampedMaxZ } : s));
     setMachineBed({
       widthMm: finalJob.widthMm,
       depthMm: finalJob.depthMm,
@@ -3278,43 +4295,198 @@ export default function App() {
   };
 
   // ---------- Autodesk Fusion-Style Unified CAD Handlers ----------
-  const openCreateSolidDialog = (kind: SolidPrimitiveKind, defaultOp: BooleanOp, targetSketch?: VectorShape) => {
-    const isHole = kind === "hole";
-    const sk =
-      targetSketch ??
-      (kind === "extrude" || kind === "loft" || kind === "sweep"
-        ? vectorShapes.find((s) => s.id === activeVectorId) ?? vectorShapes[0]
-        : undefined);
-    const extH = sk ? Math.max(1, sk.depthMm || 5) : 10;
-    const hVal = sk ? extH : isHole ? job.thicknessMm + 2 : 10;
-    const lbl = SOLID_KIND_LABELS[kind] ?? kind;
-    const draft: SolidModelNode = {
-      id: `solid-${Date.now()}`,
-      name: sk ? `${lbl} ${sk.name}` : `${lbl} ${solidModels.length + 1}`,
-      kind,
+  const regionToCustomProfile = (reg: SketchRegion) => ({
+    outer: reg.outer.map(([px, py]): [number, number] => [px - reg.xMm, py - reg.yMm]),
+    holes: reg.holes.map((h) => h.map(([px, py]): [number, number] => [px - reg.xMm, py - reg.yMm])),
+  });
+
+  // Build a single unified Extrude SolidModelNode from 1 OR N selected SketchRegions!
+  const buildExtrudeDraftFromRegions = (
+    regs: SketchRegion[],
+    base?: Partial<SolidModelNode>,
+    defaultOp: BooleanOp = "union"
+  ): SolidModelNode => {
+    const first = regs[0];
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const r of regs) {
+      if (r.minX < minX) minX = r.minX;
+      if (r.maxX > maxX) maxX = r.maxX;
+      if (r.minY < minY) minY = r.minY;
+      if (r.maxY > maxY) maxY = r.maxY;
+    }
+    const cx = Number(((minX + maxX) * 0.5).toFixed(2));
+    const cy = Number(((minY + maxY) * 0.5).toFixed(2));
+    const wAll = Math.max(1, Number((maxX - minX).toFixed(2)));
+    const dAll = Math.max(1, Number((maxY - minY).toFixed(2)));
+    const boolOp = base?.boolOp ?? (solidModels.length === 0 ? "union" : defaultOp);
+    const hVal = Math.max(0.5, base?.heightMm ?? Math.max(1, first.depthMm || 5));
+    const planeZ = first.sketchZMm;
+    const isMulti = regs.length >= 2;
+    const customProfiles = isMulti
+      ? regs.map((r) => ({
+          outer: r.outer.map(([px, py]): [number, number] => [px - cx, py - cy]),
+          holes: r.holes.map((h) => h.map(([px, py]): [number, number] => [px - cx, py - cy])),
+        }))
+      : undefined;
+    const customProfile = !isMulti && first.isDerivedRegion ? regionToCustomProfile(first) : undefined;
+    const pAxis: SketchPlaneAxis = first.sketchPlane ?? "XY";
+    const worldX =
+      pAxis === "YZ"
+        ? Number((planeZ + (boolOp === "subtract" ? -hVal * 0.5 : hVal * 0.5)).toFixed(2))
+        : isMulti
+        ? cx
+        : first.xMm;
+    const worldY =
+      pAxis === "XZ"
+        ? Number((planeZ + (boolOp === "subtract" ? -hVal * 0.5 : hVal * 0.5)).toFixed(2))
+        : pAxis === "YZ"
+        ? isMulti
+          ? cx
+          : first.xMm
+        : isMulti
+        ? cy
+        : first.yMm;
+    const worldZ =
+      pAxis === "XY"
+        ? Number((planeZ + (boolOp === "subtract" ? -hVal * 0.5 : hVal * 0.5)).toFixed(2))
+        : isMulti
+        ? cy
+        : first.yMm;
+    return {
+      id: base?.id ?? `solid-${Date.now()}`,
+      name: isMulti ? `Extrude (${regs.length} Profiles)` : `Extrude ${first.name}`,
+      kind: "extrude",
       visible: true,
-      boolOp: solidModels.length === 0 ? "union" : defaultOp,
-      xMm: sk ? sk.xMm : 0,
-      yMm: sk ? sk.yMm : 0,
-      zMm: isHole
-        ? -job.thicknessMm * 0.5
-        : sk && sk.sketchZMm !== undefined
-        ? Number((sk.sketchZMm + (defaultOp === "subtract" ? -hVal * 0.5 : hVal * 0.5)).toFixed(2))
-        : snap3dToFloor
-        ? Number((-job.thicknessMm + hVal * 0.5).toFixed(2))
-        : 0,
-      widthMm: sk ? sk.widthMm : isHole ? 12 : 50,
-      depthMm: sk ? sk.heightMm : isHole ? 12 : 50,
+      boolOp,
+      xMm: worldX,
+      yMm: worldY,
+      zMm: worldZ,
+      widthMm: isMulti ? wAll : first.widthMm,
+      depthMm: isMulti ? dAll : first.heightMm,
       heightMm: hVal,
       rotXDeg: 0,
       rotYDeg: 0,
-      rotZDeg: sk ? sk.rotationDeg : 0,
+      rotZDeg: 0,
+      bevelMm: base?.bevelMm ?? 0,
+      bevelStyle: base?.bevelStyle,
+      extrudeDir: base?.extrudeDir,
+      heightMm2: base?.heightMm2,
+      sketchId: first.id,
+      sketchPlane: pAxis,
+      customProfile,
+      customProfiles,
+      taperDeg: base?.taperDeg ?? 0,
+      revolveDeg: 360,
+    };
+  };
+
+  const openCreateSolidDialog = (
+    kind: SolidPrimitiveKind,
+    defaultOp: BooleanOp,
+    targetProfile?: VectorShape | SketchRegion
+  ) => {
+    const isHole = kind === "hole";
+    const isShell = kind === "shell";
+    const shellBody = isShell
+      ? solidModels.find((m) => m.id === activeSolidId && m.boolOp !== "subtract") ??
+        solidModels.find((m) => m.boolOp !== "subtract")
+      : undefined;
+
+    // Multi-Region Ctrl+Click / Shift+Click / Box-Select Extrude: combine all selected regions into ONE multi-profile Extrude!
+    const multiRegs =
+      kind === "extrude" && !targetProfile && selectedRegionIds.length >= 2
+        ? selectedRegionIds
+            .map((rid) => resolvedSketchRegions.find((r) => r.id === rid))
+            .filter((r): r is SketchRegion => Boolean(r))
+        : [];
+
+    if (multiRegs.length >= 2) {
+      const draft = buildExtrudeDraftFromRegions(multiRegs, undefined, defaultOp);
+      setFusionDialog({ kind: "createSolid", title: `Extrude (${multiRegs.length} Profiles)`, draftSolid: draft });
+      return;
+    }
+
+    const resolvedTarget: VectorShape | SketchRegion | undefined =
+      targetProfile ??
+      (kind === "extrude"
+        ? resolvedSketchRegions.find((r) => r.id === activeVectorId) ??
+          resolvedSketchRegions[0] ??
+          vectorShapes.find((s) => s.id === activeVectorId) ??
+          vectorShapes[0]
+        : kind === "revolve" || kind === "loft" || kind === "sweep"
+        ? vectorShapes.find((s) => s.id === activeVectorId) ?? vectorShapes[0]
+        : undefined);
+    const isRegion = Boolean(resolvedTarget && "outer" in resolvedTarget);
+    const regTarget = isRegion ? (resolvedTarget as SketchRegion) : undefined;
+    const skTarget = !isRegion ? (resolvedTarget as VectorShape | undefined) : undefined;
+    if (kind === "extrude" && regTarget) {
+      setSelectedRegionIds([regTarget.id]);
+      setActiveVectorId(regTarget.id);
+    }
+    const profX = shellBody ? shellBody.xMm : regTarget ? regTarget.xMm : skTarget ? skTarget.xMm : 0;
+    const profY = shellBody ? shellBody.yMm : regTarget ? regTarget.yMm : skTarget ? skTarget.yMm : 0;
+    const profW = shellBody ? shellBody.widthMm : regTarget ? regTarget.widthMm : skTarget ? skTarget.widthMm : isHole ? 12 : 50;
+    const profH = shellBody ? shellBody.depthMm : regTarget ? regTarget.heightMm : skTarget ? skTarget.heightMm : isHole ? 12 : 50;
+    const profZ = regTarget ? regTarget.sketchZMm : skTarget?.sketchZMm;
+    const profDepth = shellBody ? shellBody.heightMm : regTarget ? regTarget.depthMm : skTarget ? skTarget.depthMm : 5;
+    const profName = shellBody ? shellBody.name : regTarget ? regTarget.name : skTarget?.name;
+    const profId = regTarget ? regTarget.id : skTarget?.id;
+
+    const extH = shellBody ? shellBody.heightMm : resolvedTarget ? Math.max(1, profDepth || 5) : 10;
+    const hVal = shellBody ? shellBody.heightMm : resolvedTarget ? extH : isHole ? job.thicknessMm + 2 : 10;
+    const lbl = SOLID_KIND_LABELS[kind] ?? kind;
+    const targetPlaneAxis: SketchPlaneAxis = regTarget?.sketchPlane ?? skTarget?.sketchPlane ?? "XY";
+    const effOp: BooleanOp = solidModels.length === 0 ? "union" : defaultOp;
+    const mappedX =
+      kind === "extrude" && targetPlaneAxis === "YZ"
+        ? Number(((profZ ?? 0) + (effOp === "subtract" ? -hVal * 0.5 : hVal * 0.5)).toFixed(2))
+        : profX;
+    const mappedY =
+      kind === "extrude" && targetPlaneAxis === "XZ"
+        ? Number(((profZ ?? 0) + (effOp === "subtract" ? -hVal * 0.5 : hVal * 0.5)).toFixed(2))
+        : kind === "extrude" && targetPlaneAxis === "YZ"
+        ? profX
+        : profY;
+    const mappedZ = shellBody
+      ? shellBody.zMm
+      : isHole
+      ? -job.thicknessMm * 0.5
+      : kind === "extrude" && targetPlaneAxis !== "XY"
+      ? profY
+      : profZ !== undefined
+      ? Number((profZ + (effOp === "subtract" ? -hVal * 0.5 : hVal * 0.5)).toFixed(2))
+      : snap3dToFloor
+      ? Number((-job.thicknessMm + hVal * 0.5).toFixed(2))
+      : 0;
+    const draft: SolidModelNode = {
+      id: `solid-${Date.now()}`,
+      name: profName ? `${lbl} ${profName}` : `${lbl} ${solidModels.length + 1}`,
+      kind,
+      visible: true,
+      boolOp: effOp,
+      xMm: mappedX,
+      yMm: mappedY,
+      zMm: mappedZ,
+      widthMm: profW,
+      depthMm: profH,
+      heightMm: hVal,
+      rotXDeg: 0,
+      rotYDeg: 0,
+      rotZDeg: shellBody ? shellBody.rotZDeg : skTarget ? skTarget.rotationDeg : 0,
       bevelMm: 0,
-      sketchId: sk?.id ?? vectorShapes[0]?.id,
+      sketchId: profId ?? vectorShapes[0]?.id,
+      sketchPlane: kind === "extrude" ? targetPlaneAxis : undefined,
+      customProfile: kind === "extrude" && regTarget?.isDerivedRegion ? regionToCustomProfile(regTarget) : undefined,
+      shellTargetId: shellBody?.id,
+      revolveAxis: kind === "revolve" ? "Y" : undefined,
       wallThicknessMm: kind === "shell" ? 3 : kind === "sweep" ? 5 : undefined,
       taperDeg: 0,
       revolveDeg: 360,
     };
+    setLastCadCmd({
+      label: lbl,
+      run: () => openCreateSolidDialog(kind, defaultOp),
+    });
     setFusionDialog({
       kind: "createSolid",
       title: lbl,
@@ -3402,10 +4574,83 @@ export default function App() {
     }
   };
 
+  const exportAssemblyMesh = async (fmt: "stl" | "3mf") => {
+    if (!solidCsgGeo) {
+      setLastSavedMsg("Create a 3D Solid body first before exporting");
+      return;
+    }
+    const buf = fmt === "stl" ? geometryToBinaryStl(solidCsgGeo) : geometryTo3mf(solidCsgGeo);
+    const bytes = Array.from(new Uint8Array(buf));
+    const safeName = `hybridcam_assembly.${fmt}`;
+    try {
+      const res = await invoke<string | null>("save_file_dialog_ipc", {
+        defaultName: safeName,
+        filterName: fmt === "stl" ? "STL 3D Mesh (*.stl)" : "3MF 3D Model (*.3mf)",
+        extension: fmt,
+        bytes,
+      });
+      if (res) setLastSavedMsg(`Exported Assembly ${fmt.toUpperCase()}: ${res}`);
+    } catch {
+      const blob = new Blob([new Uint8Array(bytes)], { type: "application/octet-stream" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = safeName;
+      a.click();
+      URL.revokeObjectURL(url);
+      setLastSavedMsg(`Downloaded ${safeName}`);
+    }
+  };
+
+  const exportVisibleSketchDxf = async () => {
+    const dxf = exportVectorShapesToDxf(resolvedVectorShapes);
+    const bytes = Array.from(new TextEncoder().encode(dxf));
+    const safeName = "hybridcam_sketch.dxf";
+    try {
+      const res = await invoke<string | null>("save_file_dialog_ipc", {
+        defaultName: safeName,
+        filterName: "AutoCAD DXF (*.dxf)",
+        extension: "dxf",
+        bytes,
+      });
+      if (res) setLastSavedMsg(`Exported Sketch DXF: ${res}`);
+    } catch {
+      const blob = new Blob([dxf], { type: "application/dxf" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = safeName;
+      a.click();
+      URL.revokeObjectURL(url);
+      setLastSavedMsg(`Downloaded ${safeName}`);
+    }
+  };
+
   const applySketchConstraint = (kind: "concentric" | "equal" | "alignH" | "alignV") => {
+    // Respect Ctrl+Click / Shift+Click multi-selection: 1st selected shape is the anchor, remaining shapes align to it!
+    const selectedShapes = selectedRegionIds
+      .map((id) => vectorShapes.find((s) => s.id === id))
+      .filter((s): s is VectorShape => Boolean(s));
     const act = vectorShapes.find((s) => s.id === activeVectorId);
+    if (selectedShapes.length >= 2) {
+      const anchor = selectedShapes[0];
+      const targets = new Set(selectedShapes.slice(1).map((s) => s.id));
+      pushCadUndo();
+      setVectorShapes((vs) =>
+        vs.map((x) => {
+          if (!targets.has(x.id)) return x;
+          if (kind === "concentric") return { ...x, xMm: anchor.xMm, yMm: anchor.yMm };
+          if (kind === "equal") return { ...x, widthMm: anchor.widthMm, heightMm: anchor.heightMm };
+          if (kind === "alignH") return { ...x, yMm: anchor.yMm };
+          return { ...x, xMm: anchor.xMm };
+        })
+      );
+      return;
+    }
     if (!act) return;
-    const ref = vectorShapes.find((s) => s.id !== act.id && s.visible) ?? null;
+    const ref =
+      vectorShapes.find((s) => s.id !== act.id && s.visible && Math.abs((s.sketchZMm ?? 0) - (act.sketchZMm ?? 0)) < 0.2) ??
+      null;
     pushCadUndo();
     setVectorShapes((vs) =>
       vs.map((x) => {
@@ -3423,6 +4668,48 @@ export default function App() {
     if (!act) return;
     pushCadUndo();
     const id = `vec-${Date.now()}-proj`;
+    // Accurate Project 3D: if the active solid is an extruded sketch on the same plane, project its EXACT contour polygon!
+    if (act.kind === "extrude" && (act.sketchPlane ?? "XY") === sketchPlaneAxis) {
+      let localPts: [number, number][] | null = null;
+      if (act.customProfile && act.customProfile.outer.length >= 3) {
+        localPts = [...act.customProfile.outer, act.customProfile.outer[0]].map(([x, y]): [number, number] => [x, y]);
+      } else if (act.sketchId) {
+        const srcSk = resolvedVectorShapes.find((s) => s.id === act.sketchId);
+        if (srcSk) {
+          const pts = shapeToPolylineMm(srcSk);
+          if (pts.length >= 3) {
+            localPts = [...pts, pts[0]].map(([x, y]): [number, number] => [x - srcSk.xMm, y - srcSk.yMm]);
+          }
+        }
+      }
+      if (localPts && localPts.length >= 4) {
+        setVectorShapes((vs) => [
+          ...vs,
+          {
+            id,
+            name: `Projected ${act.name}`,
+            kind: "polyline",
+            visible: true,
+            construction: true,
+            xMm: act.xMm,
+            yMm: act.yMm,
+            widthMm: act.widthMm,
+            heightMm: act.depthMm,
+            rotationDeg: act.rotZDeg,
+            cornerRadiusMm: 0,
+            sides: localPts!.length,
+            points: localPts!,
+            depthMm: act.heightMm,
+            role: "cutout",
+            sketchPlane: sketchPlaneAxis,
+            sketchZMm: sketchPlaneZMm,
+          },
+        ]);
+        setActiveVectorId(id);
+        setLastSavedMsg(`Projected exact silhouette of ${act.name} onto ${sketchPlaneAxis} plane`);
+        return;
+      }
+    }
     const isRound = act.kind === "cylinder" || act.kind === "hole" || act.kind === "pipe" || act.kind === "sphere" || act.kind === "torus";
     setVectorShapes((vs) => [
       ...vs,
@@ -3432,20 +4719,21 @@ export default function App() {
         kind: isRound ? "circle" : "rect",
         visible: true,
         construction: true,
-        xMm: act.xMm,
-        yMm: act.yMm,
-        widthMm: act.widthMm,
-        heightMm: act.depthMm,
-        rotationDeg: act.rotZDeg,
+        xMm: sketchPlaneAxis === "YZ" ? act.yMm : act.xMm,
+        yMm: sketchPlaneAxis === "XY" ? act.yMm : act.zMm,
+        widthMm: sketchPlaneAxis === "YZ" ? act.depthMm : act.widthMm,
+        heightMm: sketchPlaneAxis === "XY" ? act.depthMm : act.heightMm,
+        rotationDeg: sketchPlaneAxis === "XY" ? act.rotZDeg : 0,
         cornerRadiusMm: 0,
         sides: 4,
         depthMm: act.heightMm,
         role: "cutout",
+        sketchPlane: sketchPlaneAxis,
         sketchZMm: sketchPlaneZMm,
       },
     ]);
     setActiveVectorId(id);
-    setLastSavedMsg(`Projected ${act.name} onto sketch plane`);
+    setLastSavedMsg(`Projected ${act.name} onto ${sketchPlaneAxis} sketch plane`);
   };
 
   const confirmFusionDialog = () => {
@@ -3453,9 +4741,22 @@ export default function App() {
     pushCadUndo();
     if (fusionDialog.kind === "createSolid" && fusionDialog.draftSolid) {
       const created = fusionDialog.draftSolid;
-      setSolidModels((ms) => [...ms, created]);
+      setSolidModels((ms) => {
+        // When Shell targets an existing body, hide the original solid so the hollowed shell replaces it cleanly!
+        if (created.kind === "shell" && created.shellTargetId) {
+          return [...ms.map((x) => (x.id === created.shellTargetId ? { ...x, visible: false } : x)), created];
+        }
+        return [...ms, created];
+      });
       setActiveSolidId(created.id);
+      setSelectedRegionIds([]);
       setTimelineRollback(null);
+      // Match Autodesk Fusion: auto-hide a single unsplit sketch consumed by Extrude,
+      // but keep multi-region intersecting sketches visible so you can immediately extrude the remaining regions too!
+      if (created.kind === "extrude" && created.sketchId && !created.customProfile && !created.customProfiles) {
+        const consumedId = created.sketchId;
+        setVectorShapes((vs) => vs.map((s) => (s.id === consumedId ? { ...s, visible: false } : s)));
+      }
     } else if (fusionDialog.kind === "moveCopy" && fusionDialog.draftSolid) {
       const moved = fusionDialog.draftSolid;
       if (fusionDialog.moveCreateCopy) {
@@ -3513,34 +4814,72 @@ export default function App() {
       if (act) {
         const ax = fusionDialog.splitAxis ?? "X";
         const sp = fusionDialog.splitPosMm ?? 0;
-        const idB = `solid-${Date.now()}-splitB`;
-        setSolidModels((ms) => {
-          const out: SolidModelNode[] = [];
-          for (const m of ms) {
-            if (m.id !== act.id) {
-              out.push(m);
-              continue;
+        const resolvedAct = resolveSolidNode(act, paramEnv);
+        const [halfA, halfB] = splitSolidGeometry(resolvedAct, resolvedVectorShapes, resolvedSolidModels, ax, sp);
+        if (halfA && halfB) {
+          const idB = `solid-${Date.now()}-splitB`;
+          const lblA = ax === "X" ? "Left" : ax === "Y" ? "Front" : "Bottom";
+          const lblB = ax === "X" ? "Right" : ax === "Y" ? "Back" : "Top";
+          setSolidModels((ms) => {
+            const out: SolidModelNode[] = [];
+            for (const m of ms) {
+              if (m.id !== act.id) {
+                out.push(m);
+                continue;
+              }
+              out.push({
+                ...m,
+                kind: "stlMesh",
+                name: `${m.name} (${lblA})`,
+                xMm: halfA.xMm,
+                yMm: halfA.yMm,
+                zMm: halfA.zMm,
+                widthMm: halfA.widthMm,
+                depthMm: halfA.depthMm,
+                heightMm: halfA.heightMm,
+                rotXDeg: 0,
+                rotYDeg: 0,
+                rotZDeg: 0,
+                scaleX: 1,
+                scaleY: 1,
+                scaleZ: 1,
+                customStlPositions: halfA.positions,
+                customProfile: undefined,
+                customProfiles: undefined,
+              });
+              out.push({
+                ...m,
+                id: idB,
+                kind: "stlMesh",
+                name: `${m.name} (${lblB})`,
+                xMm: halfB.xMm,
+                yMm: halfB.yMm,
+                zMm: halfB.zMm,
+                widthMm: halfB.widthMm,
+                depthMm: halfB.depthMm,
+                heightMm: halfB.heightMm,
+                rotXDeg: 0,
+                rotYDeg: 0,
+                rotZDeg: 0,
+                scaleX: 1,
+                scaleY: 1,
+                scaleZ: 1,
+                customStlPositions: halfB.positions,
+                customProfile: undefined,
+                customProfiles: undefined,
+              });
             }
-            if (ax === "X") {
-              const half = Math.max(1, m.widthMm * 0.5);
-              out.push({ ...m, name: `${m.name} (Left)`, widthMm: half, xMm: Number((sp - half * 0.5 - 0.5).toFixed(2)) });
-              out.push({ ...m, id: idB, name: `${m.name} (Right)`, widthMm: half, xMm: Number((sp + half * 0.5 + 0.5).toFixed(2)) });
-            } else if (ax === "Y") {
-              const half = Math.max(1, m.depthMm * 0.5);
-              out.push({ ...m, name: `${m.name} (Front)`, depthMm: half, yMm: Number((sp - half * 0.5 - 0.5).toFixed(2)) });
-              out.push({ ...m, id: idB, name: `${m.name} (Back)`, depthMm: half, yMm: Number((sp + half * 0.5 + 0.5).toFixed(2)) });
-            } else {
-              const half = Math.max(1, m.heightMm * 0.5);
-              out.push({ ...m, name: `${m.name} (Bottom)`, heightMm: half, zMm: Number((m.zMm - half * 0.5).toFixed(2)) });
-              out.push({ ...m, id: idB, name: `${m.name} (Top)`, heightMm: half, zMm: Number((m.zMm + half * 0.5 + 0.5).toFixed(2)) });
-            }
-          }
-          return out;
-        });
+            return out;
+          });
+          setLastSavedMsg(`Split ${act.name} cleanly along ${ax} = ${sp} mm`);
+        } else {
+          setLastSavedMsg(`Split plane ${ax} = ${sp} mm does not intersect ${act.name}`);
+        }
       }
     } else if (fusionDialog.kind === "sketchPattern") {
       const act = vectorShapes.find((s) => s.id === activeVectorId) ?? vectorShapes[0];
       if (act) {
+        const clonePts = (pts?: [number, number][]) => (pts ? pts.map(([px, py]): [number, number] => [px, py]) : undefined);
         const copies: VectorShape[] = [];
         if ((fusionDialog.sketchPatternType ?? "rect") === "rect") {
           const cx = Math.max(1, fusionDialog.countX ?? 3);
@@ -3556,13 +4895,16 @@ export default function App() {
                 name: `${act.name} (${ix + 1},${iy + 1})`,
                 xMm: Number((act.xMm + ix * sx).toFixed(2)),
                 yMm: Number((act.yMm + iy * sy).toFixed(2)),
+                points: clonePts(act.points),
               });
             }
           }
+          setVectorShapes((vs) => [...vs, ...copies]);
         } else {
           const count = Math.max(2, fusionDialog.circCount ?? 6);
           const r = Math.max(2, fusionDialog.circRadius ?? 25);
-          for (let i = 0; i < count; i++) {
+          // Place exact `count` bolt-circle instances cleanly (repositioning original to i=0 so no stranded N+1 hole!)
+          for (let i = 1; i < count; i++) {
             const a = (i / count) * Math.PI * 2;
             copies.push({
               ...act,
@@ -3570,10 +4912,14 @@ export default function App() {
               name: `${act.name} Bolt ${i + 1}`,
               xMm: Number((Math.cos(a) * r).toFixed(2)),
               yMm: Number((Math.sin(a) * r).toFixed(2)),
+              points: clonePts(act.points),
             });
           }
+          setVectorShapes((vs) => [
+            ...vs.map((x) => (x.id === act.id ? { ...x, xMm: Number(r.toFixed(2)), yMm: 0 } : x)),
+            ...copies,
+          ]);
         }
-        setVectorShapes((vs) => [...vs, ...copies]);
       }
     } else if (fusionDialog.kind === "sketchOffset") {
       const act = vectorShapes.find((s) => s.id === activeVectorId) ?? vectorShapes[0];
@@ -3638,10 +4984,45 @@ export default function App() {
       if (act) {
         const ax = fusionDialog.mirrorAxis ?? "X";
         const id = `solid-${Date.now()}-mir`;
+        const flipLoop = (loop: [number, number][]): [number, number][] =>
+          loop.map(([px, py]): [number, number] => (ax === "X" ? [-px, py] : [px, -py])).reverse();
+        const flipProfile = (p?: { outer: [number, number][]; holes?: [number, number][][] }) =>
+          p ? { outer: flipLoop(p.outer), holes: p.holes?.map(flipLoop) } : undefined;
+        // Also flip asymmetric sketch-based extrudes that don't have customProfile yet!
+        let mirroredCustomProfile = flipProfile(act.customProfile);
+        if (!mirroredCustomProfile && !act.customProfiles && act.kind === "extrude" && act.sketchId) {
+          const sk = resolvedVectorShapes.find((s) => s.id === act.sketchId);
+          if (sk) {
+            const localPts = shapeToPolylineMm(sk).map(([px, py]): [number, number] => [px - sk.xMm, py - sk.yMm]);
+            if (localPts.length >= 3) mirroredCustomProfile = { outer: flipLoop(localPts), holes: undefined };
+          }
+        }
+        const mirroredCustomProfiles = act.customProfiles?.map((p) => ({
+          outer: flipLoop(p.outer),
+          holes: p.holes?.map(flipLoop),
+        }));
         const copy: SolidModelNode =
           ax === "X"
-            ? { ...act, id, name: `${act.name} MirX`, xMm: -act.xMm, rotYDeg: -act.rotYDeg, rotZDeg: -act.rotZDeg }
-            : { ...act, id, name: `${act.name} MirY`, yMm: -act.yMm, rotXDeg: -act.rotXDeg, rotZDeg: -act.rotZDeg };
+            ? {
+                ...act,
+                id,
+                name: `${act.name} MirX`,
+                xMm: -act.xMm,
+                rotYDeg: -act.rotYDeg,
+                rotZDeg: -act.rotZDeg,
+                customProfile: mirroredCustomProfile,
+                customProfiles: mirroredCustomProfiles,
+              }
+            : {
+                ...act,
+                id,
+                name: `${act.name} MirY`,
+                yMm: -act.yMm,
+                rotXDeg: -act.rotXDeg,
+                rotZDeg: -act.rotZDeg,
+                customProfile: mirroredCustomProfile,
+                customProfiles: mirroredCustomProfiles,
+              };
         setSolidModels((ms) => [...ms, copy]);
         setActiveSolidId(id);
       }
@@ -3649,13 +5030,70 @@ export default function App() {
     setFusionDialog(null);
   };
 
+  const handleWoodworkingPayload = (payload: WoodworkingSendPayload) => {
+    pushCadUndo();
+    if (payload.jobPatch) {
+      setJob((prev) => ({
+        ...prev,
+        ...(payload.jobPatch?.widthMm ? { widthMm: payload.jobPatch.widthMm } : {}),
+        ...(payload.jobPatch?.depthMm ? { depthMm: payload.jobPatch.depthMm } : {}),
+        ...(payload.jobPatch?.thicknessMm ? { thicknessMm: payload.jobPatch.thicknessMm } : {}),
+        ...(payload.jobPatch?.material ? { material: payload.jobPatch.material } : {}),
+      }));
+    }
+    setDesignMode("model3d");
+    setIsSketchingIn3d(false);
+    setVectorShapes((prev) => (payload.replaceExisting ? payload.shapes : [...prev, ...payload.shapes]));
+    if (payload.solids && payload.solids.length > 0) {
+      setSolidModels((prev) => (payload.replaceExisting ? payload.solids! : [...prev, ...payload.solids!]));
+      setActiveSolidId(payload.solids[0].id);
+    } else if (payload.replaceExisting) {
+      setSolidModels([]);
+      setActiveSolidId("");
+    }
+    if (payload.shapes.length > 0) {
+      setActiveVectorId(payload.shapes[0].id);
+      setSelectedRegionIds([]);
+    }
+    if (payload.operations.length > 0) {
+      const stamp = Date.now();
+      const newOps: CamOperationItem[] = payload.operations.map((spec, idx) => ({
+        id: `op-ww-${stamp}-${idx}`,
+        name: spec.name,
+        enabled: true,
+        strategy: spec.strategy,
+        toolNumber: spec.toolNumber,
+        overrides: spec.overrides ?? {},
+        stockToLeaveMm: spec.stockToLeaveMm ?? 0,
+        maxCutDepthMm: spec.maxCutDepthMm,
+        startDepthMm: spec.startDepthMm,
+        surfacingPattern: spec.surfacingPattern,
+        fluteRampPct: spec.fluteRampPct,
+        selectedSketchIds: spec.selectedSketchIds,
+        tabsEnabled: spec.tabsEnabled,
+        tabCount: spec.tabCount,
+        tabHeightMm: spec.tabHeightMm,
+        rampEnabled: spec.rampEnabled,
+        previewPts: [],
+      }));
+      setOperations((prev) => (payload.replaceExisting ? newOps : [...prev, ...newOps]));
+      setActiveOpId(newOps[0].id);
+    }
+    setStep(payload.targetStep ?? "toolpaths");
+    setLastSavedMsg(`Loaded ${payload.title} (${payload.shapes.length} shapes, ${payload.operations.length} ops)`);
+  };
+
   const handleImportSvgSketch = async (file: File) => {
     const txt = await file.text();
     const parsed = parseSvgToVectorShapes(txt, job.widthMm, job.depthMm);
     if (parsed.length > 0) {
-      setVectorShapes((vs) => [...vs, ...parsed]);
-      setActiveVectorId(parsed[0].id);
-      setLastSavedMsg(`Imported ${parsed.length} SVG sketch shape(s)`);
+      pushCadUndo();
+      const targetZ = isSketchingIn3d ? sketchPlaneZMm : 0;
+      const targetPlane: SketchPlaneAxis = isSketchingIn3d ? sketchPlaneAxis : "XY";
+      const tagged = parsed.map((s) => ({ ...s, sketchZMm: targetZ, sketchPlane: targetPlane }));
+      setVectorShapes((vs) => [...vs, ...tagged]);
+      setActiveVectorId(tagged[0].id);
+      setLastSavedMsg(`Imported ${tagged.length} SVG sketch shape(s)`);
     }
   };
 
@@ -3663,9 +5101,13 @@ export default function App() {
     const txt = await file.text();
     const parsed = parseDxfToVectorShapes(txt, job.widthMm, job.depthMm);
     if (parsed.length > 0) {
-      setVectorShapes((vs) => [...vs, ...parsed]);
-      setActiveVectorId(parsed[0].id);
-      setLastSavedMsg(`Imported ${parsed.length} DXF sketch shape(s)`);
+      pushCadUndo();
+      const targetZ = isSketchingIn3d ? sketchPlaneZMm : 0;
+      const targetPlane: SketchPlaneAxis = isSketchingIn3d ? sketchPlaneAxis : "XY";
+      const tagged = parsed.map((s) => ({ ...s, sketchZMm: targetZ, sketchPlane: targetPlane }));
+      setVectorShapes((vs) => [...vs, ...tagged]);
+      setActiveVectorId(tagged[0].id);
+      setLastSavedMsg(`Imported ${tagged.length} DXF sketch shape(s)`);
     }
   };
 
@@ -3706,25 +5148,72 @@ export default function App() {
   };
 
   const handleSendSolidToCam = () => {
-    const hasHoles = solidModels.some((m) => m.visible && !m.suppressed && m.kind === "hole");
-    const hasCuts = solidModels.some((m) => m.visible && !m.suppressed && m.boolOp === "subtract" && m.kind !== "hole");
-    const hasSolids = solidModels.some((m) => m.visible && !m.suppressed);
-    if (!hasSolids && vectorShapes.length === 0) {
+    const visibleSolids = resolvedSolidModels.filter((m) => m.visible && !m.suppressed);
+    const holeSolids = visibleSolids.filter((m) => m.kind === "hole");
+    const cutSolids = visibleSolids.filter((m) => m.boolOp === "subtract" && m.kind !== "hole");
+    const addSolids = visibleSolids.filter((m) => m.boolOp !== "subtract");
+    if (visibleSolids.length === 0 && vectorShapes.length === 0) {
       setLastSavedMsg("Create a 3D Solid or Sketch first before sending to CAM");
       return;
     }
+
+    // Sync any 3D Hole features into vectorShapes as exact drill circles so Peck Drilling hits exact CAD centers!
+    if (holeSolids.length > 0) {
+      setVectorShapes((prev) => {
+        const additions: VectorShape[] = [];
+        for (const h of holeSolids) {
+          const exists = prev.some(
+            (s) =>
+              s.kind === "circle" &&
+              Math.hypot(s.xMm - h.xMm, s.yMm - h.yMm) < 0.25 &&
+              Math.abs(s.widthMm - h.widthMm) < 0.25
+          );
+          if (!exists) {
+            additions.push({
+              id: `vec-hole-${h.id}`,
+              name: `Drill: ${h.name}`,
+              kind: "circle",
+              visible: true,
+              xMm: Number(h.xMm.toFixed(2)),
+              yMm: Number(h.yMm.toFixed(2)),
+              widthMm: Number(h.widthMm.toFixed(2)),
+              heightMm: Number(h.depthMm.toFixed(2)),
+              rotationDeg: 0,
+              cornerRadiusMm: 0,
+              sides: 32,
+              depthMm: Math.min(job.thicknessMm, Number(h.heightMm.toFixed(2))),
+              role: "cutout",
+              sketchZMm: Number((h.zMm + h.heightMm * 0.5).toFixed(2)),
+            });
+          }
+        }
+        return additions.length > 0 ? [...prev, ...additions] : prev;
+      });
+    }
+
     const baseOp = operations[0];
     const nextOps: CamOperationItem[] = [];
-    if (hasHoles) {
+
+    // 1. Exact Peck Drilling op sized to actual hole depths & smallest hole diameter
+    if (holeSolids.length > 0) {
+      const maxHoleDepth = Math.min(
+        job.thicknessMm,
+        Math.max(...holeSolids.map((h) => Math.max(1, h.heightMm)))
+      );
+      const minHoleDiam = Math.min(...holeSolids.map((h) => h.widthMm));
+      const matchingDrill =
+        tools
+          .filter((t) => t.diameterMm <= minHoleDiam + 0.05)
+          .sort((a, b) => b.diameterMm - a.diameterMm)[0] ?? tools[0];
       nextOps.push({
         id: `op-drill-${Date.now()}`,
-        name: "Auto: Peck Drilling (Solid Holes)",
+        name: `Auto: Peck Drilling (${holeSolids.length} Hole${holeSolids.length > 1 ? "s" : ""})`,
         enabled: true,
         strategy: "Drilling",
-        toolNumber: baseOp?.toolNumber ?? 1,
+        toolNumber: matchingDrill?.number ?? baseOp?.toolNumber ?? 1,
         overrides: {},
         stockToLeaveMm: 0,
-        maxCutDepthMm: job.thicknessMm,
+        maxCutDepthMm: Number(maxHoleDepth.toFixed(2)),
         rampEnabled: false,
         tabsEnabled: false,
         tabCount: 0,
@@ -3732,16 +5221,22 @@ export default function App() {
         previewPts: [],
       });
     }
-    if (hasCuts) {
+
+    // 2. Exact 2D Adaptive Pocket for subtract cutouts using actual cutout depth
+    if (cutSolids.length > 0) {
+      const maxCutDepth = Math.min(
+        job.thicknessMm,
+        Math.max(...cutSolids.map((c) => Math.max(1, c.heightMm)))
+      );
       nextOps.push({
         id: `op-pocket-${Date.now() + 1}`,
-        name: "Auto: 2D Adaptive Pocket (Cutouts)",
+        name: `Auto: 2D Adaptive Pocket (${cutSolids.length} Cutout${cutSolids.length > 1 ? "s" : ""})`,
         enabled: true,
         strategy: "Adaptive2D",
         toolNumber: baseOp?.toolNumber ?? 1,
         overrides: {},
         stockToLeaveMm: 0.2,
-        maxCutDepthMm: job.thicknessMm,
+        maxCutDepthMm: Number(maxCutDepth.toFixed(2)),
         rampEnabled: true,
         tabsEnabled: false,
         tabCount: 0,
@@ -3749,7 +5244,13 @@ export default function App() {
         previewPts: [],
       });
     }
-    if (hasSolids) {
+
+    // 3. 3D Roughing + Finishing sized to actual additive solid depth
+    if (addSolids.length > 0 || visibleSolids.length > 0) {
+      const maxSolidDepth = Math.min(
+        job.thicknessMm,
+        Math.max(1, ...visibleSolids.map((s) => Math.abs(s.zMm - s.heightMm * 0.5)))
+      );
       nextOps.push({
         id: `op-rough-${Date.now() + 2}`,
         name: "Auto: 3D Solid Roughing",
@@ -3758,7 +5259,7 @@ export default function App() {
         toolNumber: baseOp?.toolNumber ?? 1,
         overrides: {},
         stockToLeaveMm: 0.5,
-        maxCutDepthMm: job.thicknessMm,
+        maxCutDepthMm: Number(maxSolidDepth.toFixed(2)),
         rampEnabled: true,
         tabsEnabled: false,
         tabCount: 0,
@@ -3773,7 +5274,7 @@ export default function App() {
         toolNumber: baseOp?.toolNumber ?? 1,
         overrides: {},
         stockToLeaveMm: 0,
-        maxCutDepthMm: job.thicknessMm,
+        maxCutDepthMm: Number(maxSolidDepth.toFixed(2)),
         rampEnabled: false,
         tabsEnabled: false,
         tabCount: 0,
@@ -3782,10 +5283,11 @@ export default function App() {
       });
     }
     setEnable3dModelMode(true);
+    setEnableVectorMode(true);
     setOperations(nextOps);
     setActiveOpId(nextOps[0].id);
     setStep("toolpaths");
-    setLastSavedMsg(`Generated ${nextOps.length} CAM operation(s) from SOLID model`);
+    setLastSavedMsg(`Generated ${nextOps.length} feature-aware CAM op(s) from SOLID model`);
   };
 
   return (
@@ -3971,6 +5473,7 @@ export default function App() {
           {(
             [
               ["layout", "Design", "navDesign"],
+              ["woodworking", "Woodworking", "model3d"],
               ["relief", "Relief", "navRelief"],
               ["toolpaths", "Toolpaths", "navToolpaths"],
               ["simulate", "Simulate", "navSimulate"],
@@ -4072,14 +5575,14 @@ export default function App() {
         </div>
       </header>
 
-      <div style={{ display: "grid", gridTemplateColumns: `${sidebarWidth}px 6px 1fr`, flex: 1, minHeight: 0 }}>
+      <div style={{ display: "grid", gridTemplateColumns: step === "woodworking" ? "0px 0px 1fr" : `${sidebarWidth}px 6px 1fr`, flex: 1, minHeight: 0 }}>
         <aside
           ref={sidebarRef}
           style={{
             background: "var(--hc-sidebar-bg, #141820)",
-            padding: 16,
+            padding: step === "woodworking" ? 0 : 16,
             overflowY: "auto",
-            display: "flex",
+            display: step === "woodworking" ? "none" : "flex",
             flexDirection: "column",
             gap: 12,
             zoom: uiScale === "compact" ? 0.92 : uiScale === "large" ? 1.08 : 1,
@@ -4350,23 +5853,62 @@ export default function App() {
                   onOpenParameters={() => setShowParamsModal(true)}
                   onSelectSolid={(id) => setActiveSolidId(id)}
                   onEditSolid={(node) => openEditSolidDialog(node)}
+                  onRenameSolid={(id, name) => {
+                    pushCadUndo();
+                    setSolidModels((ms) => ms.map((x) => (x.id === id ? { ...x, name } : x)));
+                  }}
+                  onReorderSolid={(id, dir) => {
+                    pushCadUndo();
+                    setSolidModels((ms) => {
+                      const i = ms.findIndex((x) => x.id === id);
+                      const j = i + dir;
+                      if (i < 0 || j < 0 || j >= ms.length) return ms;
+                      const copy = ms.slice();
+                      const [item] = copy.splice(i, 1);
+                      copy.splice(j, 0, item);
+                      return copy;
+                    });
+                  }}
                   onExportSolidStl={(node) => exportSolidToStl(node)}
                   onToggleSolidVis={(id) =>
                     setSolidModels((ms) => ms.map((x) => (x.id === id ? { ...x, visible: !x.visible } : x)))
                   }
-                  onDeleteSolid={(id) =>
+                  isolatedSolidId={isolatedSolidId}
+                  onIsolateSolid={(id) => {
+                    if (isolatedSolidId === id) {
+                      setIsolatedSolidId("");
+                      setSolidModels((ms) => ms.map((x) => ({ ...x, visible: true })));
+                    } else {
+                      setIsolatedSolidId(id);
+                      setSolidModels((ms) => ms.map((x) => ({ ...x, visible: x.id === id })));
+                    }
+                  }}
+                  onShowAllSolids={() => {
+                    setIsolatedSolidId("");
+                    setSolidModels((ms) => ms.map((x) => ({ ...x, visible: true })));
+                  }}
+                  onDeleteSolid={(id) => {
+                    pushCadUndo();
                     setSolidModels((ms) => {
                       const next = ms.filter((x) => x.id !== id);
                       if (activeSolidId === id) setActiveSolidId(next[0]?.id ?? "");
                       return next;
-                    })
-                  }
+                    });
+                  }}
                   onSelectSketch={(id) => setActiveVectorId(id)}
                   onEditSketch={(sk) => {
+                    if (!sk.visible) {
+                      setVectorShapes((vs) => vs.map((x) => (x.id === sk.id ? { ...x, visible: true } : x)));
+                    }
                     setActiveVectorId(sk.id);
+                    setSketchPlaneAxis(sk.sketchPlane ?? "XY");
                     setSketchPlaneZMm(sk.sketchZMm ?? 0);
                     setDesignMode("model3d");
                     setIsSketchingIn3d(true);
+                  }}
+                  onRenameSketch={(id, name) => {
+                    pushCadUndo();
+                    setVectorShapes((vs) => vs.map((x) => (x.id === id ? { ...x, name } : x)));
                   }}
                   onExtrudeSketch={(sk) => {
                     setDesignMode("model3d");
@@ -4376,14 +5918,16 @@ export default function App() {
                   onToggleSketchVis={(id) =>
                     setVectorShapes((vs) => vs.map((x) => (x.id === id ? { ...x, visible: !x.visible } : x)))
                   }
-                  onDeleteSketch={(id) =>
+                  onDeleteSketch={(id) => {
+                    pushCadUndo();
                     setVectorShapes((vs) => {
                       const next = vs.filter((x) => x.id !== id);
                       if (activeVectorId === id) setActiveVectorId(next[0]?.id ?? "");
                       return next;
-                    })
-                  }
-                  onSketchOnPlane={(zMm) => {
+                    });
+                  }}
+                  onSketchOnPlane={(zMm, plane = "XY") => {
+                    setSketchPlaneAxis(plane);
                     setSketchPlaneZMm(zMm);
                     setSketchTool("rect");
                     setDesignMode("model3d");
@@ -4475,7 +6019,7 @@ export default function App() {
               </div>
 
               <div style={{ ...UI.panel, gap: 11, padding: 12 }}>
-                <SliderRow label="Carving Depth (Z Height)" hint="Total depth from highest peak to deepest valley." unit="mm" min={0.5} max={Math.max(2, job.thicknessMm - 0.5)} step={0.5} value={reliefSettings.maxZMm} onChange={(v) => setReliefSettings((s) => ({ ...s, maxZMm: v }))} />
+                <SliderRow label="Carving Depth (Z Height)" hint="Total depth from highest peak to deepest valley." unit="mm" min={0.5} max={maxAllowedCarvingDepthMm} step={0.5} value={effectiveMaxZMm} onChange={(v) => setReliefSettings((s) => ({ ...s, maxZMm: Math.min(v, maxAllowedCarvingDepthMm) }))} />
                 <SliderRow label="Base Height Offset" hint="Raises or recesses the entire carving relative to stock top." unit="mm" min={-5} max={5} step={0.25} value={reliefSettings.baseHeightMm} onChange={(v) => setReliefSettings((s) => ({ ...s, baseHeightMm: v }))} />
                 <SliderRow label="Detail Sharpen" hint="Boosts crisp edges and fine textures on depth maps." unit="×" min={0} max={1} step={0.05} value={reliefSettings.sharpen} onChange={(v) => setReliefSettings((s) => ({ ...s, sharpen: v }))} />
                 <SliderRow label="Micro-Contrast" hint="Pops fine local details (feathers, hair, fabric) without blowing out highlights." unit="%" min={0} max={100} step={5} value={Math.round((reliefSettings.microContrast ?? 0.2) * 100)} onChange={(v) => setReliefSettings((s) => ({ ...s, microContrast: v / 100 }))} />
@@ -5186,6 +6730,15 @@ export default function App() {
                         ["Drilling", "Peck Drilling", "Drill holes"],
                       ],
                     },
+                    {
+                      stage: "E. Woodworking & Specialty",
+                      color: "#fbbf24",
+                      items: [
+                        ["Surfacing", "Spoilboard / Slab", "Flatten raster"],
+                        ["Keyhole", "Keyhole Slot", "Safe retract"],
+                        ["Fluted", "Fluted / Wave", "Ramped strokes"],
+                      ],
+                    },
                   ] as Array<{ stage: string; color: string; items: [StrategyKey, string, string][] }>
                 ).map((grp) => (
                   <div key={grp.stage} style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 2 }}>
@@ -5457,9 +7010,86 @@ export default function App() {
                         <div style={{ width: `${Math.min(100, (activeTool.stepoverPct / 60) * 100)}%`, height: "100%", background: activeTool.stepoverPct <= 15 ? "#22c55e" : activeTool.stepoverPct <= 35 ? "var(--hc-accent-secondary, #38bdf8)" : "#f59e0b" }} />
                       </div>
                     </div>
+                    {(() => {
+                      const flutes = activeTool.category === "O-Flute" ? 1 : 2;
+                      const chipLoadMm = activeTool.feedMmMin / Math.max(1, activeTool.rpm * flutes);
+                      const [minCl, maxCl] =
+                        job.material === "Aluminum6061"
+                          ? [0.015, 0.06]
+                          : job.material === "AcrylicHdpe"
+                          ? [0.04, 0.14]
+                          : [0.025, 0.16];
+                      const status =
+                        chipLoadMm < minCl
+                          ? { text: "Low (Rubbing / Heat Risk)", color: "#f59e0b" }
+                          : chipLoadMm > maxCl
+                          ? { text: "High (Bit Overload Risk)", color: "#f87171" }
+                          : { text: "Optimal Chip Load", color: "#4ade80" };
+                      return (
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 10.5, borderTop: "1px solid var(--hc-border, #262c36)", paddingTop: 5 }}>
+                          <span style={{ color: "var(--hc-muted, #94a3b8)" }}>
+                            Chip Load: <strong style={{ color: "#f8fafc" }}>{chipLoadMm.toFixed(3)} mm/tooth</strong>
+                          </span>
+                          <span style={{ color: status.color, fontWeight: 700 }}>{status.text}</span>
+                        </div>
+                      );
+                    })()}
                   </div>
                 );
               })()}
+
+              {/* Per-Operation 2D Sketch / Region Filter */}
+              {(activeOp.strategy === "Contour2D" ||
+                activeOp.strategy === "Pocket2D" ||
+                activeOp.strategy === "Adaptive2D" ||
+                activeOp.strategy === "AdaptiveOffset2D" ||
+                activeOp.strategy === "VCarve") &&
+                (resolvedVectorShapes.length > 0 || resolvedSketchRegions.length > 0) && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6, padding: 10, background: "var(--hc-panel-bg, #1a1f28)", border: "1px solid var(--hc-border, #262c36)", borderRadius: 8 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <span style={{ fontSize: 11, fontWeight: 700, color: "var(--hc-section-title, #93c5fd)" }}>
+                        Target Sketches / Regions
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => updateActiveOp({ selectedSketchIds: undefined })}
+                        style={{ background: "transparent", border: "none", color: !activeOp.selectedSketchIds?.length ? "#4ade80" : "#94a3b8", fontSize: 10, fontWeight: 700, cursor: "pointer" }}
+                      >
+                        {!activeOp.selectedSketchIds?.length ? "✓ All Matching" : "Reset to All"}
+                      </button>
+                    </div>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                      {resolvedSketchRegions
+                        .filter((r) => r.sketchPlane === "XY")
+                        .map((reg) => {
+                          const picked = Boolean(activeOp.selectedSketchIds?.includes(reg.id));
+                          return (
+                            <button
+                              key={reg.id}
+                              type="button"
+                              onClick={() => {
+                                const cur = activeOp.selectedSketchIds ?? [];
+                                const next = cur.includes(reg.id) ? cur.filter((x) => x !== reg.id) : [...cur, reg.id];
+                                updateActiveOp({ selectedSketchIds: next.length > 0 ? next : undefined });
+                              }}
+                              style={{
+                                padding: "3px 7px",
+                                borderRadius: 4,
+                                border: `1px solid ${picked ? "#0696d7" : "#334155"}`,
+                                background: picked ? "rgba(6, 150, 215, 0.25)" : "#0f172a",
+                                color: picked ? "#ffffff" : "#94a3b8",
+                                fontSize: 10,
+                                fontWeight: 600,
+                                cursor: "pointer",
+                              }}
+                            >
+                              {picked ? "✓ " : ""}{reg.name}
+                            </button>
+                          );
+                        })}
+                    </div>
+                  </div>
+                )}
 
               <div style={{ display: "flex", flexDirection: "column", gap: 11, padding: 12, background: "var(--hc-panel-bg, #1a1f28)", border: "1px solid var(--hc-border, #262c36)", borderRadius: 8 }}>
                 <SliderRow label="Stepover" hint="Sideways step between passes (8% = smooth 3D finish)." unit="%" min={4} max={60} step={1} value={activeTool.stepoverPct} onChange={(v) => updateActiveOp({ overrides: { ...activeOp.overrides, stepoverPct: v } })} />
@@ -5467,6 +7097,18 @@ export default function App() {
                 <SliderRow label="Feed Rate" hint="Horizontal cutting speed across the material." unit="mm/min" min={200} max={5000} step={50} value={activeTool.feedMmMin} onChange={(v) => updateActiveOp({ overrides: { ...activeOp.overrides, feedMmMin: v } })} />
                 <SliderRow label="Spindle Speed" hint="Router/spindle rotation speed." unit="RPM" min={8000} max={24000} step={500} value={activeTool.rpm} onChange={(v) => updateActiveOp({ overrides: { ...activeOp.overrides, rpm: v } })} />
                 <SliderRow label="Stock to Leave" hint="Material left behind for a later finishing pass." unit="mm" min={0} max={2} step={0.05} value={activeOp.stockToLeaveMm} onChange={(v) => updateActiveOp({ stockToLeaveMm: v })} />
+                {(activeOp.strategy === "VCarve" || activeOp.strategy === "Pocket2D" || activeOp.strategy === "Contour2D") && (
+                  <SliderRow
+                    label="Start Depth (Inlay Plug)"
+                    hint="Shift cut downward below Z=0 (used for tapered V-Carve Inlay male plugs)."
+                    unit="mm"
+                    min={0}
+                    max={Math.max(10, job.thicknessMm * 0.8)}
+                    step={0.1}
+                    value={activeOp.startDepthMm ?? 0}
+                    onChange={(v) => updateActiveOp({ startDepthMm: v })}
+                  />
+                )}
               </div>
 
               {/* Rest Machining & Tabs/Ramp Entry */}
@@ -6700,6 +8342,21 @@ export default function App() {
         </div>
 
         <div style={{ position: "relative", width: "100%", height: "100%", overflow: "hidden" }}>
+          {step === "woodworking" && (
+            <div style={{ position: "absolute", inset: 0, zIndex: 35, background: "var(--hc-bg, #0d1015)", overflow: "hidden" }}>
+              <WoodworkingWorkspace
+                job={job}
+                vectorShapes={resolvedVectorShapes}
+                solidModels={solidModels}
+                onImportShapes={(imported) => {
+                  pushCadUndo();
+                  setVectorShapes((prev) => [...prev, ...imported]);
+                  setLastSavedMsg(`Imported ${imported.length} inlay vector(s)`);
+                }}
+                onSendPayload={handleWoodworkingPayload}
+              />
+            </div>
+          )}
           {step === "layout" && designMode === "picture" && (
             <PictureLayoutView
               job={job}
@@ -6729,30 +8386,51 @@ export default function App() {
           {step === "layout" && designMode === "model3d" && isSketchingIn3d && (
             <VectorSketchView
               job={job}
-              shapes={resolvedVectorShapes}
+              shapes={resolvedVectorShapes.filter(
+                (s) => (s.sketchPlane ?? "XY") === sketchPlaneAxis && Math.abs((s.sketchZMm ?? 0) - sketchPlaneZMm) < 0.2
+              )}
+              otherPlaneShapes={resolvedVectorShapes.filter(
+                (s) => s.visible && ((s.sketchPlane ?? "XY") !== sketchPlaneAxis || Math.abs((s.sketchZMm ?? 0) - sketchPlaneZMm) >= 0.2)
+              )}
+              traceImage={sketchTraceImage}
               activeShapeId={activeVectorId}
+              selectedRegionIds={selectedRegionIds}
               toolMode={sketchTool}
               snapToGrid={snapToGrid}
               snapStepMm={snapStepMm}
               showDimensions={showSketchDims}
-              sketchPlaneLabel={isSketchingIn3d ? `Sketch Plane Z = ${sketchPlaneZMm.toFixed(1)}mm` : undefined}
+              sketchPlaneLabel={
+                isSketchingIn3d
+                  ? `${sketchPlaneAxis} Plane (${sketchPlaneAxis === "XZ" ? "Y" : sketchPlaneAxis === "YZ" ? "X" : "Z"} = ${sketchPlaneZMm.toFixed(1)}mm)`
+                  : undefined
+              }
               referenceBodies={effectiveSolidModels
                 .filter((m) => m.visible && !m.suppressed && m.boolOp !== "subtract")
                 .map((m) => ({
-                  xMm: m.xMm,
-                  yMm: m.yMm,
-                  widthMm: m.widthMm,
-                  depthMm: m.depthMm,
-                  isRound: m.kind === "cylinder" || m.kind === "sphere" || m.kind === "pipe" || m.kind === "torus",
+                  xMm: sketchPlaneAxis === "YZ" ? m.yMm : m.xMm,
+                  yMm: sketchPlaneAxis === "XY" ? m.yMm : m.zMm,
+                  widthMm: sketchPlaneAxis === "YZ" ? m.depthMm : m.widthMm,
+                  depthMm: sketchPlaneAxis === "XY" ? m.depthMm : m.heightMm,
+                  isRound: sketchPlaneAxis === "XY" && (m.kind === "cylinder" || m.kind === "sphere" || m.kind === "pipe" || m.kind === "torus"),
                   name: m.name,
                 }))}
-              onSelectShape={setActiveVectorId}
+              onSelectShape={(id) => {
+                setSelectedRegionIds(id ? [id] : []);
+                setActiveVectorId(id);
+              }}
+              onToggleRegionSelect={toggleRegionSelection}
+              onSetSelectedRegions={(ids) => {
+                setSelectedRegionIds(ids);
+                setActiveVectorId(ids[ids.length - 1] ?? "");
+              }}
               onAddShape={(s) => {
-                const tagged = isSketchingIn3d ? { ...s, sketchZMm: sketchPlaneZMm } : s;
+                pushCadUndo();
+                const tagged = isSketchingIn3d ? { ...s, sketchPlane: sketchPlaneAxis, sketchZMm: sketchPlaneZMm } : s;
                 setVectorShapes((vs) => [...vs, tagged]);
                 setActiveVectorId(tagged.id);
-                setSketchTool("select");
+                // Keep active sketch tool armed (like Autodesk Fusion!) so you can draw multiple holes/rects continuously; press Esc or V for Select
               }}
+              onBeginModify={pushCadUndo}
               onUpdateShape={(id, patch) =>
                 setVectorShapes((vs) => vs.map((x) => (x.id === id ? { ...x, ...patch } : x)))
               }
@@ -6798,58 +8476,110 @@ export default function App() {
               sketchTool={sketchTool}
               hasActiveSketch={Boolean(activeVectorId || vectorShapes.length > 0)}
               onSetSketchTool={setSketchTool}
-              onAddSketchText={() => {
-                const t = textDraft.trim() || "HybridCAM";
-                const id = `vec-${Date.now()}`;
-                setVectorShapes((vs) => [
-                  ...vs,
-                  {
-                    id,
-                    name: `Text: ${t.slice(0, 14)}`,
-                    kind: "text",
-                    visible: true,
-                    xMm: 0,
-                    yMm: 0,
-                    widthMm: Math.min(job.widthMm * 0.6, Math.max(30, t.length * 10)),
-                    heightMm: 24,
-                    rotationDeg: 0,
-                    cornerRadiusMm: 0,
-                    sides: 4,
-                    text: t,
-                    depthMm: 3,
-                    role: "vcarve",
-                    sketchZMm: sketchPlaneZMm,
-                  },
-                ]);
-                setActiveVectorId(id);
-              }}
+              onAddSketchText={() => setSketchTextPrompt({ text: textDraft.trim() || "HybridCAM", heightMm: 20 })}
               onOpenSketchOffsetDialog={() =>
                 setFusionDialog({ kind: "sketchOffset", title: "Offset", sketchOffsetMm: 2 })
               }
               onMirrorSketchX={() => {
                 const act = vectorShapes.find((s) => s.id === activeVectorId) ?? vectorShapes[0];
                 if (!act) return;
+                pushCadUndo();
                 const id = `vec-${Date.now()}`;
-                setVectorShapes((vs) => [...vs, { ...act, id, name: `${act.name} MirX`, xMm: -act.xMm }]);
+                setVectorShapes((vs) => [
+                  ...vs,
+                  {
+                    ...act,
+                    id,
+                    name: `${act.name} MirX`,
+                    xMm: -act.xMm,
+                    points: act.points ? act.points.map(([px, py]): [number, number] => [-px, py]) : undefined,
+                  },
+                ]);
+                setActiveVectorId(id);
+              }}
+              onMirrorSketchY={() => {
+                const act = vectorShapes.find((s) => s.id === activeVectorId) ?? vectorShapes[0];
+                if (!act) return;
+                pushCadUndo();
+                const id = `vec-${Date.now()}`;
+                setVectorShapes((vs) => [
+                  ...vs,
+                  {
+                    ...act,
+                    id,
+                    name: `${act.name} MirY`,
+                    yMm: -act.yMm,
+                    points: act.points ? act.points.map(([px, py]): [number, number] => [px, -py]) : undefined,
+                  },
+                ]);
                 setActiveVectorId(id);
               }}
               onCenterSketch={() => {
                 const act = vectorShapes.find((s) => s.id === activeVectorId) ?? vectorShapes[0];
                 if (!act) return;
+                pushCadUndo();
                 setVectorShapes((vs) => vs.map((x) => (x.id === act.id ? { ...x, xMm: 0, yMm: 0 } : x)));
               }}
               onFilletSketchCorner={() => {
                 const act = vectorShapes.find((s) => s.id === activeVectorId) ?? vectorShapes[0];
                 if (!act) return;
+                pushCadUndo();
                 setVectorShapes((vs) =>
-                  vs.map((x) => (x.id === act.id ? { ...x, cornerRadiusMm: Number(Math.min(Math.min(x.widthMm, x.heightMm) * 0.45, (x.cornerRadiusMm || 0) + 2).toFixed(1)) } : x))
+                  vs.map((x) =>
+                    x.id === act.id
+                      ? { ...x, dogboneMode: "none", chamferMm: 0, cornerRadiusMm: Number(Math.min(Math.min(x.widthMm, x.heightMm) * 0.45, (x.cornerRadiusMm || 0) + 2).toFixed(1)) }
+                      : x
+                  )
                 );
               }}
+              onChamferSketchCorner={() => {
+                const act = vectorShapes.find((s) => s.id === activeVectorId) ?? vectorShapes[0];
+                if (!act || (act.kind !== "rect" && act.kind !== "polygon" && act.kind !== "polyline")) {
+                  setLastSavedMsg("Select a Rectangle, Polygon, or Polyline sketch to apply a 45° Corner Chamfer");
+                  return;
+                }
+                pushCadUndo();
+                setVectorShapes((vs) =>
+                  vs.map((x) =>
+                    x.id === act.id
+                      ? { ...x, dogboneMode: "none", cornerRadiusMm: 0, chamferMm: Number(Math.min(Math.min(x.widthMm, x.heightMm) * 0.42, (x.chamferMm || 0) + 2).toFixed(1)) }
+                      : x
+                  )
+                );
+              }}
+              activeDogboneMode={(vectorShapes.find((s) => s.id === activeVectorId) ?? vectorShapes[0])?.dogboneMode ?? "none"}
+              onCycleDogboneCorner={() => {
+                const act = vectorShapes.find((s) => s.id === activeVectorId) ?? vectorShapes[0];
+                if (!act || act.kind !== "rect") {
+                  setLastSavedMsg("Select a Rectangle sketch to apply CNC Dogbone / T-Bone corner reliefs");
+                  return;
+                }
+                pushCadUndo();
+                const cur = act.dogboneMode ?? "none";
+                const next: "none" | "dogbone" | "tbone" = cur === "none" ? "dogbone" : cur === "dogbone" ? "tbone" : "none";
+                const toolDiam = activeTool?.diameterMm || 3.175;
+                setVectorShapes((vs) =>
+                  vs.map((x) =>
+                    x.id === act.id
+                      ? { ...x, dogboneMode: next, dogboneToolDiamMm: toolDiam, cornerRadiusMm: 0, chamferMm: 0 }
+                      : x
+                  )
+                );
+                setLastSavedMsg(
+                  next === "none"
+                    ? "Corner relief removed"
+                    : `Applied ${next === "dogbone" ? "Dogbone" : "T-Bone"} corner relief (Ø${toolDiam.toFixed(2)}mm tool)`
+                );
+              }}
+              onExportSketchDxf={exportVisibleSketchDxf}
+              onExportAssemblyStl={() => exportAssemblyMesh("stl")}
+              onExportAssembly3mf={() => exportAssemblyMesh("3mf")}
               onDeleteSketch={() => {
-                const targetId = activeVectorId || vectorShapes[0]?.id;
-                if (!targetId) return;
+                const targetShape = vectorShapes.find((s) => s.id === activeVectorId) ?? vectorShapes[0];
+                if (!targetShape) return;
+                pushCadUndo();
                 setVectorShapes((vs) => {
-                  const next = vs.filter((x) => x.id !== targetId);
+                  const next = vs.filter((x) => x.id !== targetShape.id);
                   setActiveVectorId(next[0]?.id ?? "");
                   return next;
                 });
@@ -6937,6 +8667,7 @@ export default function App() {
                 setFusionDialog({ kind: "sectionAnalysis", title: "Section Analysis" })
               }
               onOpenShortcutBox={() => setShowShortcutBox(true)}
+              onOpenShortcutsHelp={() => setShowShortcutsHelp(true)}
               onOpenOffsetPlaneDialog={() =>
                 setFusionDialog({
                   kind: "offsetPlane",
@@ -6957,6 +8688,7 @@ export default function App() {
               onSnapActiveToFloor={() => {
                 const act = solidModels.find((m) => m.id === activeSolidId) ?? solidModels[0];
                 if (!act) return;
+                pushCadUndo();
                 setSolidModels((ms) =>
                   ms.map((x) => (x.id === act.id ? { ...x, zMm: Number((-job.thicknessMm + x.heightMm * 0.5).toFixed(2)) } : x))
                 );
@@ -6965,6 +8697,7 @@ export default function App() {
               onDeleteActiveSolid={() => {
                 const targetId = activeSolidId || solidModels[0]?.id;
                 if (!targetId) return;
+                pushCadUndo();
                 setSolidModels((ms) => {
                   const next = ms.filter((x) => x.id !== targetId);
                   setActiveSolidId(next[0]?.id ?? "");
@@ -6974,19 +8707,163 @@ export default function App() {
             />
           )}
 
+          {step === "layout" && designMode === "model3d" && isSketchingIn3d && sketchTextPrompt && (
+            <div
+              style={{
+                position: "absolute",
+                top: 94,
+                left: "50%",
+                transform: "translateX(-50%)",
+                zIndex: 42,
+                padding: "10px 12px",
+                borderRadius: 7,
+                background: "#26282b",
+                border: "1px solid #0696d7",
+                boxShadow: "0 12px 30px rgba(0,0,0,0.65)",
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                color: "#f1f5f9",
+                fontSize: 12,
+              }}
+            >
+              <span style={{ fontWeight: 700, color: "#38bdf8" }}>Sketch Text</span>
+              <input
+                type="text"
+                autoFocus
+                value={sketchTextPrompt.text}
+                onChange={(e) => setSketchTextPrompt({ ...sketchTextPrompt, text: e.target.value })}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === "Escape") {
+                    setSketchTextPrompt(null);
+                  } else if (e.key === "Enter" && sketchTextPrompt.text.trim()) {
+                    const t = sketchTextPrompt.text.trim();
+                    const hMm = Math.max(4, sketchTextPrompt.heightMm || 20);
+                    pushCadUndo();
+                    const id = `vec-${Date.now()}`;
+                    setVectorShapes((vs) => [
+                      ...vs,
+                      {
+                        id,
+                        name: `Text: ${t.slice(0, 14)}`,
+                        kind: "text",
+                        visible: true,
+                        xMm: 0,
+                        yMm: 0,
+                        widthMm: Math.min(job.widthMm * 0.75, Math.max(20, t.length * hMm * 0.58)),
+                        heightMm: hMm,
+                        rotationDeg: 0,
+                        cornerRadiusMm: 0,
+                        sides: 4,
+                        text: t,
+                        depthMm: 3,
+                        role: "vcarve",
+                        sketchZMm: sketchPlaneZMm,
+                        sketchPlane: sketchPlaneAxis,
+                      },
+                    ]);
+                    setActiveVectorId(id);
+                    setTextDraft(t);
+                    setSketchTextPrompt(null);
+                  }
+                }}
+                placeholder="Type sketch text..."
+                style={{ ...UI.input, width: 170, fontSize: 12 }}
+              />
+              <label style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 11, color: "#94a3b8" }}>
+                <span>H:</span>
+                <input
+                  type="number"
+                  min={4}
+                  max={200}
+                  step={1}
+                  value={sketchTextPrompt.heightMm}
+                  onChange={(e) => setSketchTextPrompt({ ...sketchTextPrompt, heightMm: Number(e.target.value) || 20 })}
+                  style={{ ...UI.input, width: 54, fontSize: 11 }}
+                />
+                <span>mm</span>
+              </label>
+              <button
+                type="button"
+                onClick={() => {
+                  const t = sketchTextPrompt.text.trim();
+                  if (!t) return;
+                  const hMm = Math.max(4, sketchTextPrompt.heightMm || 20);
+                  pushCadUndo();
+                  const id = `vec-${Date.now()}`;
+                  setVectorShapes((vs) => [
+                    ...vs,
+                    {
+                      id,
+                      name: `Text: ${t.slice(0, 14)}`,
+                      kind: "text",
+                      visible: true,
+                      xMm: 0,
+                      yMm: 0,
+                      widthMm: Math.min(job.widthMm * 0.75, Math.max(20, t.length * hMm * 0.58)),
+                      heightMm: hMm,
+                      rotationDeg: 0,
+                      cornerRadiusMm: 0,
+                      sides: 4,
+                      text: t,
+                      depthMm: 3,
+                      role: "vcarve",
+                      sketchZMm: sketchPlaneZMm,
+                      sketchPlane: sketchPlaneAxis,
+                    },
+                  ]);
+                  setActiveVectorId(id);
+                  setTextDraft(t);
+                  setSketchTextPrompt(null);
+                }}
+                style={{ ...UI.btnAccentSmall, padding: "4px 10px" }}
+              >
+                Add
+              </button>
+              <button
+                type="button"
+                onClick={() => setSketchTextPrompt(null)}
+                style={{ background: "transparent", border: "none", color: "#94a3b8", cursor: "pointer", fontSize: 13 }}
+              >
+                ✕
+              </button>
+            </div>
+          )}
+
           {step === "layout" && designMode === "model3d" && isSketchingIn3d && (
             <FusionSketchPalette
+              sketchPlaneAxis={sketchPlaneAxis}
               sketchPlaneZMm={sketchPlaneZMm}
+              units={job.units}
               snapToGrid={snapToGrid}
               snapStepMm={snapStepMm}
               showDimensions={showSketchDims}
+              traceImage={sketchTraceImage}
+              onChangeTraceImage={setSketchTraceImage}
               activeShape={vectorShapes.find((s) => s.id === activeVectorId) ?? null}
               resolvedShape={resolvedVectorShapes.find((s) => s.id === activeVectorId) ?? null}
+              activeRegion={resolvedSketchRegions.find((r) => r.id === activeVectorId) ?? null}
+              selectedRegionCount={selectedRegionIds.length}
               paramEnv={paramEnv}
               onChangeSnap={setSnapToGrid}
               onChangeSnapStep={setSnapStepMm}
               onChangeShowDimensions={setShowSketchDims}
               onPatchShape={(id, patch) => setVectorShapes((vs) => vs.map((x) => (x.id === id ? { ...x, ...patch } : x)))}
+              onExtrudeRegion={(reg) => {
+                setDesignMode("model3d");
+                setIsSketchingIn3d(false);
+                openCreateSolidDialog("extrude", "union", reg);
+              }}
+              onExtrudeSelected={() => {
+                setDesignMode("model3d");
+                setIsSketchingIn3d(false);
+                openCreateSolidDialog("extrude", "union");
+              }}
+              onClearMultiSelect={() => {
+                setSelectedRegionIds([]);
+                setActiveVectorId("");
+              }}
               onApplyConstraint={applySketchConstraint}
               onProjectActiveSolid={projectActiveSolidToSketch}
               onOpenSketchPattern={() =>
@@ -7014,12 +8891,15 @@ export default function App() {
               dialog={fusionDialog}
               stock={{ widthMm: job.widthMm, depthMm: job.depthMm, thicknessMm: job.thicknessMm }}
               sketches={vectorShapes}
+              sketchRegions={resolvedSketchRegions}
               solidModels={solidModels}
               constructionPlanes={constructionPlanes}
               activeSolid={resolvedSolidModels.find((m) => m.id === activeSolidId) ?? resolvedSolidModels[0] ?? null}
               sectionAnalysis={sectionAnalysis}
               paramEnv={paramEnv}
               snap3dToFloor={snap3dToFloor}
+              measurePoints={measurePoints}
+              onClearMeasurePoints={() => setMeasurePoints([])}
               onUpdateDialog={setFusionDialog}
               onChangeSectionAnalysis={setSectionAnalysis}
               onApplyAppearance={(hex) => {
@@ -7029,9 +8909,11 @@ export default function App() {
               }}
               onConfirm={confirmFusionDialog}
               onCancel={() => setFusionDialog(null)}
-              onPickSketchPlane={(zMm) => {
+              onPickSketchPlane={(zMm, plane = "XY") => {
                 setFusionDialog(null);
                 setActiveVectorId("");
+                setSelectedRegionIds([]);
+                setSketchPlaneAxis(plane);
                 setSketchPlaneZMm(zMm);
                 setSketchTool("rect");
                 setIsSketchingIn3d(true);
@@ -7042,6 +8924,7 @@ export default function App() {
           {step === "layout" && designMode === "model3d" && !isSketchingIn3d && (
             <FusionViewportControls
                 shading={shading}
+                showVisibleEdges={showVisibleEdges}
                 showAxesAndGrid={showAxesAndGrid}
                 showStockOverlay={showStockOverlay}
                 snap3dToFloor={snap3dToFloor}
@@ -7051,7 +8934,9 @@ export default function App() {
                 activeSolidId={activeSolidId}
                 rollbackIndex={timelineRollback}
                 onSetCameraPreset={setCameraPreset}
+                onFitToDesign={fitCameraToDesign}
                 onSetShading={setShading}
+                onToggleVisibleEdges={() => setShowVisibleEdges((v) => !v)}
                 onToggleAxesAndGrid={() => setShowAxesAndGrid((v) => !v)}
                 onToggleStockOverlay={() => setShowStockOverlay((v) => !v)}
                 onToggleFloorSnap={(on) => {
@@ -7064,6 +8949,7 @@ export default function App() {
                 }}
                 onEditSketch={(sk) => {
                   setActiveVectorId(sk.id);
+                  setSketchPlaneAxis(sk.sketchPlane ?? "XY");
                   setSketchPlaneZMm(sk.sketchZMm ?? 0);
                   setIsSketchingIn3d(true);
                 }}
@@ -7084,6 +8970,7 @@ export default function App() {
                 { id: "sketch", label: "Create Sketch", category: "CREATE", shortcut: "K", run: () => setFusionDialog({ kind: "sketchPlane", title: "Select Sketch Plane" }) },
                 { id: "move", label: "Move / Copy", category: "MODIFY", shortcut: "M", run: openMoveCopyDialog },
                 { id: "extrude", label: "Extrude", category: "CREATE", shortcut: "E", run: () => openCreateSolidDialog("extrude", "union") },
+                { id: "pressPull", label: "Press / Pull (Edit Body Height)", category: "MODIFY", shortcut: "Q", run: () => { const a = solidModels.find((m) => m.id === activeSolidId) ?? solidModels[0]; if (a) openEditSolidDialog(a); } },
                 { id: "revolve", label: "Revolve", category: "CREATE", run: () => openCreateSolidDialog("revolve", "union") },
                 { id: "loft", label: "Loft", category: "CREATE", run: () => openCreateSolidDialog("loft", "union") },
                 { id: "sweep", label: "Sweep", category: "CREATE", run: () => openCreateSolidDialog("sweep", "union") },
@@ -7094,21 +8981,23 @@ export default function App() {
                 { id: "shell", label: "Shell (Hollow)", category: "MODIFY", run: () => openCreateSolidDialog("shell", "union") },
                 { id: "fillet", label: "Fillet (Rounded)", category: "MODIFY", shortcut: "F", run: () => { const a = solidModels.find((m) => m.id === activeSolidId) ?? solidModels[0]; if (a) setFusionDialog({ kind: "fillet", title: "Fillet (Rounded)", draftSolid: { ...a, bevelStyle: "fillet", bevelMm: a.bevelMm > 0 ? a.bevelMm : 2 }, editingSolidId: a.id }); } },
                 { id: "chamfer", label: "Chamfer (45°)", category: "MODIFY", run: () => { const a = solidModels.find((m) => m.id === activeSolidId) ?? solidModels[0]; if (a) setFusionDialog({ kind: "chamfer", title: "Chamfer (45°)", draftSolid: { ...a, bevelStyle: "chamfer", bevelMm: a.bevelMm > 0 ? a.bevelMm : 2 }, editingSolidId: a.id }); } },
-                { id: "combine", label: "Combine (Join / Cut / Intersect)", category: "MODIFY", run: () => setFusionDialog({ kind: "combine", title: "Combine Bodies", combineToolId: activeSolidId || solidModels[0]?.id, combineOp: "subtract" }) },
+                { id: "combine", label: "Combine (Join / Cut / Intersect)", category: "MODIFY", shortcut: "J", run: () => setFusionDialog({ kind: "combine", title: "Combine Bodies", combineToolId: activeSolidId || solidModels[0]?.id, combineOp: "subtract" }) },
                 { id: "split", label: "Split Body", category: "MODIFY", run: () => setFusionDialog({ kind: "splitBody", title: "Split Body", splitAxis: "X", splitPosMm: 0 }) },
-                { id: "scale", label: "Scale Body", category: "MODIFY", run: () => { const a = solidModels.find((m) => m.id === activeSolidId) ?? solidModels[0]; if (a) setFusionDialog({ kind: "scale", title: "Scale Body", draftSolid: { ...a, scaleX: a.scaleX ?? 1, scaleY: a.scaleY ?? 1, scaleZ: a.scaleZ ?? 1 }, editingSolidId: a.id, scaleUniform: true }); } },
+                { id: "scale", label: "Scale Body", category: "MODIFY", shortcut: "Shift+K", run: () => { const a = solidModels.find((m) => m.id === activeSolidId) ?? solidModels[0]; if (a) setFusionDialog({ kind: "scale", title: "Scale Body", draftSolid: { ...a, scaleX: a.scaleX ?? 1, scaleY: a.scaleY ?? 1, scaleZ: a.scaleZ ?? 1 }, editingSolidId: a.id, scaleUniform: true }); } },
                 { id: "align", label: "Align Body", category: "MODIFY", run: () => setFusionDialog({ kind: "align", title: "Align Body", alignMode: "floor" }) },
-                { id: "rpat", label: "Rectangular Pattern", category: "CREATE", run: () => setFusionDialog({ kind: "rectPattern", title: "Rectangular Pattern", countX: 3, countY: 1, spacingX: 25, spacingY: 25 }) },
+                { id: "rpat", label: "Rectangular Pattern", category: "CREATE", shortcut: "Shift+P", run: () => setFusionDialog({ kind: "rectPattern", title: "Rectangular Pattern", countX: 3, countY: 1, spacingX: 25, spacingY: 25 }) },
                 { id: "cpat", label: "Circular Pattern", category: "CREATE", run: () => setFusionDialog({ kind: "circPattern", title: "Circular Pattern", circCount: 6, circRadius: 30 }) },
-                { id: "mirror", label: "Mirror Body", category: "CREATE", run: () => setFusionDialog({ kind: "mirror", title: "Mirror Body", mirrorAxis: "X" }) },
-                { id: "plane", label: "Offset Construction Plane", category: "CONSTRUCT", run: () => setFusionDialog({ kind: "offsetPlane", title: "Offset Plane", planeAxis: "XY", planeOffsetMm: 0, planeName: `Plane ${constructionPlanes.length + 1}` }) },
-                { id: "section", label: "Section Analysis (Cross-Section)", category: "INSPECT", run: () => setFusionDialog({ kind: "sectionAnalysis", title: "Section Analysis" }) },
+                { id: "mirror", label: "Mirror Body", category: "CREATE", shortcut: "Shift+M", run: () => setFusionDialog({ kind: "mirror", title: "Mirror Body", mirrorAxis: "X" }) },
+                { id: "plane", label: "Offset Construction Plane", category: "CONSTRUCT", shortcut: "P", run: () => setFusionDialog({ kind: "offsetPlane", title: "Offset Plane", planeAxis: "XY", planeOffsetMm: 0, planeName: `Plane ${constructionPlanes.length + 1}` }) },
+                { id: "section", label: "Section Analysis (Cross-Section)", category: "INSPECT", shortcut: "Shift+X", run: () => setFusionDialog({ kind: "sectionAnalysis", title: "Section Analysis" }) },
                 { id: "measure", label: "Measure / Bounding Box", category: "INSPECT", shortcut: "I", run: () => setFusionDialog({ kind: "measure", title: "Inspect / Measure" }) },
                 { id: "appear", label: "Appearance / Material", category: "MODIFY", shortcut: "A", run: () => setFusionDialog({ kind: "appearance", title: "Appearance / Material" }) },
-                { id: "params", label: "Change Parameters (fx)", category: "MODIFY", shortcut: "fx", run: () => setShowParamsModal(true) },
+                { id: "params", label: "Change Parameters (fx)", category: "MODIFY", shortcut: "Alt+P", run: () => setShowParamsModal(true) },
+                { id: "keys", label: "View All Keyboard Shortcuts", category: "HELP", shortcut: "?", run: () => setShowShortcutsHelp(true) },
               ] as ShortcutCommand[]
             }
           />
+          <FusionShortcutsModal open={showShortcutsHelp} onClose={() => setShowShortcutsHelp(false)} />
           <ParametricModal
             open={showParamsModal}
             parameters={userParams}
@@ -7117,6 +9006,88 @@ export default function App() {
             onChangeParameters={setUserParams}
             onClose={() => setShowParamsModal(false)}
           />
+
+          {/* Subtle Empty-Canvas Onboarding Hint when starting a blank 3D Design */}
+          {step === "layout" && designMode === "model3d" && !isSketchingIn3d && solidModels.length === 0 && vectorShapes.length === 0 && !fusionDialog && (
+            <div
+              style={{
+                position: "absolute",
+                bottom: 84,
+                left: "50%",
+                transform: "translateX(-50%)",
+                zIndex: 24,
+                padding: "6px 14px",
+                borderRadius: 6,
+                background: "rgba(32, 34, 37, 0.88)",
+                border: "1px solid #3c3f44",
+                color: "#cbd5e1",
+                fontSize: 11.5,
+                pointerEvents: "none",
+                whiteSpace: "nowrap",
+              }}
+            >
+              Start modeling: Press <strong style={{ color: "#4ade80" }}>K</strong> to Create Sketch, <strong style={{ color: "#38bdf8" }}>B</strong> for Box, <strong style={{ color: "#38bdf8" }}>Y</strong> for Cylinder, or <strong style={{ color: "#fbbf24" }}>?</strong> for Shortcuts
+            </div>
+          )}
+
+          {/* Live CNC Stock-Fit & Machinability Advisory Pills */}
+          {step === "layout" && designMode === "model3d" && !isSketchingIn3d && (stockFitWarning || cncMachinabilityNote) && fusionDialog?.kind !== "sketchPlane" && (
+            <div
+              style={{
+                position: "absolute",
+                top: 94,
+                left: "50%",
+                transform: "translateX(-50%)",
+                zIndex: 31,
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                gap: 4,
+              }}
+            >
+              {stockFitWarning && (
+                <button
+                  type="button"
+                  onClick={() => setShowStockOverlay((v) => !v)}
+                  title="Click to toggle the translucent amber CNC Stock Envelope Box"
+                  style={{
+                    padding: "5px 12px",
+                    borderRadius: 6,
+                    background: "rgba(120, 53, 15, 0.92)",
+                    border: "1px solid #f59e0b",
+                    boxShadow: "0 6px 18px rgba(0,0,0,0.45)",
+                    color: "#fef3c7",
+                    fontSize: 11,
+                    fontWeight: 700,
+                    cursor: "pointer",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                  }}
+                >
+                  <span>⚠</span>
+                  <span>{stockFitWarning} · Click to toggle Stock Box</span>
+                </button>
+              )}
+              {cncMachinabilityNote && (
+                <div
+                  title="Live CNC Machinability Check against your active endmill"
+                  style={{
+                    padding: "4px 10px",
+                    borderRadius: 6,
+                    background: "rgba(30, 41, 59, 0.92)",
+                    border: "1px solid #38bdf8",
+                    color: "#bae6fd",
+                    fontSize: 11,
+                    fontWeight: 600,
+                    pointerEvents: "none",
+                  }}
+                >
+                  ⚙ CNC Check: {cncMachinabilityNote}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Fusion-Style Top-Center 3D Plane Selection Prompt Banner */}
           {step === "layout" && designMode === "model3d" && !isSketchingIn3d && fusionDialog?.kind === "sketchPlane" && (
@@ -7130,7 +9101,7 @@ export default function App() {
                 padding: "7px 14px",
                 borderRadius: 6,
                 background: "rgba(32, 34, 37, 0.95)",
-                border: "1px solid #0696d7",
+                border: `1px solid ${hoveredPlaneLabel ? hoveredPlaneColor : "#0696d7"}`,
                 boxShadow: "0 8px 24px rgba(0,0,0,0.5)",
                 color: "#f1f5f9",
                 fontSize: 12,
@@ -7141,11 +9112,20 @@ export default function App() {
                 pointerEvents: "none",
               }}
             >
-              <span style={{ color: "#f59e0b" }}>▱</span>
+              <span
+                style={{
+                  width: 11,
+                  height: 11,
+                  borderRadius: 3,
+                  background: hoveredPlaneLabel ? hoveredPlaneColor : "#f59e0b",
+                  boxShadow: `0 0 8px ${hoveredPlaneLabel ? hoveredPlaneColor : "#f59e0b"}`,
+                  flexShrink: 0,
+                }}
+              />
               <span>
                 {hoveredPlaneLabel
                   ? `Click to sketch on: ${hoveredPlaneLabel}`
-                  : "Select a glowing 3D plane (XY, XZ, YZ, or Top Face) to start sketching · Esc to cancel"}
+                  : "Hover & click any color-coded 3D plane (Gold=Top · Purple=Mid · Red=Floor · Cyan=XZ · Pink=YZ · Green=Body) · Esc to cancel"}
               </span>
             </div>
           )}
@@ -7162,25 +9142,32 @@ export default function App() {
                       { id: "sel", label: "Select / Drag", shortcut: "V", run: () => setSketchTool("select") },
                       { id: "line", label: "Line", shortcut: "L", dividerBefore: true, run: () => setSketchTool("polyline") },
                       { id: "rect", label: "2-Point Rectangle", shortcut: "R", run: () => setSketchTool("rect") },
-                      { id: "crect", label: "Center Rectangle", run: () => setSketchTool("centerRect") },
+                      { id: "crect", label: "Center Rectangle", shortcut: "Shift+R", run: () => setSketchTool("centerRect") },
                       { id: "circ", label: "Center Diameter Circle", shortcut: "C", run: () => setSketchTool("circle") },
+                      { id: "arc", label: "3-Point Arc", shortcut: "A", run: () => setSketchTool("arc") },
+                      { id: "dim", label: "Sketch Dimension", shortcut: "D", run: () => setSketchTool("dimension") },
                       { id: "off", label: "Offset (+ / -)", shortcut: "O", dividerBefore: true, disabled: !activeVectorId && vectorShapes.length === 0, run: () => setFusionDialog({ kind: "sketchOffset", title: "Offset", sketchOffsetMm: 2 }) },
                       { id: "trim", label: "Trim", shortcut: "T", run: () => setSketchTool("trim") },
                       { id: "constr", label: "Toggle Construction", shortcut: "X", disabled: !activeVectorId, run: () => { const a = vectorShapes.find((s) => s.id === activeVectorId); if (a) setVectorShapes((vs) => vs.map((x) => (x.id === a.id ? { ...x, construction: !x.construction } : x))); } },
                       { id: "proj", label: "Project 3D Body", shortcut: "P", run: projectActiveSolidToSketch },
+                      { id: "dupSk", label: "Duplicate Sketch", shortcut: "Ctrl+D", disabled: !activeVectorId, run: () => { const sk = vectorShapes.find((s) => s.id === activeVectorId); if (!sk) return; pushCadUndo(); const copy: VectorShape = { ...sk, id: `vec-${Date.now()}`, name: `${sk.name} Copy`, xMm: Number((sk.xMm + 10).toFixed(2)), points: sk.points ? sk.points.map(([px, py]) => [px, py]) : undefined }; setVectorShapes((vs) => [...vs, copy]); setActiveVectorId(copy.id); } },
                       { id: "del", label: "Delete Selected", shortcut: "Del", accent: "red", dividerBefore: true, disabled: !activeVectorId, run: () => { if (!activeVectorId) return; pushCadUndo(); setVectorShapes((vs) => { const n = vs.filter((x) => x.id !== activeVectorId); setActiveVectorId(n[0]?.id ?? ""); return n; }); } },
                       { id: "fin", label: "✓ Finish Sketch", shortcut: "Esc", accent: "green", dividerBefore: true, run: () => { setDesignMode("model3d"); setIsSketchingIn3d(false); } },
                     ] as ContextMenuItem[])
                   : ([
-                      { id: "csk", label: "Create Sketch", shortcut: "K", accent: "blue", run: () => setFusionDialog({ kind: "sketchPlane", title: "Select Sketch Plane" }) },
+                      ...(lastCadCmd
+                        ? [{ id: "repeat", label: `↻ Repeat ${lastCadCmd.label}`, accent: "green" as const, run: lastCadCmd.run }]
+                        : []),
+                      { id: "csk", label: "Create Sketch", shortcut: "K", accent: "blue", dividerBefore: Boolean(lastCadCmd), run: () => setFusionDialog({ kind: "sketchPlane", title: "Select Sketch Plane" }) },
                       { id: "ext", label: "Extrude", shortcut: "E", run: () => openCreateSolidDialog("extrude", "union") },
-                      { id: "edit", label: "Edit Feature", dividerBefore: true, disabled: solidModels.length === 0, run: () => { const a = solidModels.find((m) => m.id === activeSolidId) ?? solidModels[0]; if (a) openEditSolidDialog(a); } },
+                      { id: "edit", label: "Edit Feature", shortcut: "Q", dividerBefore: true, disabled: solidModels.length === 0, run: () => { const a = solidModels.find((m) => m.id === activeSolidId) ?? solidModels[0]; if (a) openEditSolidDialog(a); } },
                       { id: "move", label: "Move / Copy", shortcut: "M", disabled: solidModels.length === 0, run: openMoveCopyDialog },
                       { id: "fillet", label: "Fillet (Rounded)", shortcut: "F", disabled: solidModels.length === 0, run: () => { const a = solidModels.find((m) => m.id === activeSolidId) ?? solidModels[0]; if (a) setFusionDialog({ kind: "fillet", title: "Fillet (Rounded)", draftSolid: { ...a, bevelStyle: "fillet", bevelMm: a.bevelMm > 0 ? a.bevelMm : 2 }, editingSolidId: a.id }); } },
-                      { id: "chamfer", label: "Chamfer (45°)", disabled: solidModels.length === 0, run: () => { const a = solidModels.find((m) => m.id === activeSolidId) ?? solidModels[0]; if (a) setFusionDialog({ kind: "chamfer", title: "Chamfer (45°)", draftSolid: { ...a, bevelStyle: "chamfer", bevelMm: a.bevelMm > 0 ? a.bevelMm : 2 }, editingSolidId: a.id }); } },
+                      { id: "chamfer", label: "Chamfer (45°)", shortcut: "Shift+F", disabled: solidModels.length === 0, run: () => { const a = solidModels.find((m) => m.id === activeSolidId) ?? solidModels[0]; if (a) setFusionDialog({ kind: "chamfer", title: "Chamfer (45°)", draftSolid: { ...a, bevelStyle: "chamfer", bevelMm: a.bevelMm > 0 ? a.bevelMm : 2 }, editingSolidId: a.id }); } },
                       { id: "hole", label: "Hole (Cut)", shortcut: "H", run: () => openCreateSolidDialog("hole", "subtract") },
                       { id: "appear", label: "Appearance / Material", shortcut: "A", dividerBefore: true, disabled: solidModels.length === 0, run: () => setFusionDialog({ kind: "appearance", title: "Appearance / Material" }) },
                       { id: "floor", label: "Snap to Floor", disabled: solidModels.length === 0, run: () => { const a = solidModels.find((m) => m.id === activeSolidId) ?? solidModels[0]; if (a) setSolidModels((ms) => ms.map((x) => (x.id === a.id ? { ...x, zMm: Number((-job.thicknessMm + x.heightMm * 0.5).toFixed(2)) } : x))); } },
+                      { id: "dupBody", label: "Duplicate Body", shortcut: "Ctrl+D", disabled: solidModels.length === 0, run: () => { const b = solidModels.find((m) => m.id === activeSolidId) ?? solidModels[0]; if (!b) return; pushCadUndo(); const copy: SolidModelNode = { ...b, id: `solid-${Date.now()}`, name: `${b.name} Copy`, xMm: Number((b.xMm + 10).toFixed(2)) }; setSolidModels((ms) => [...ms, copy]); setActiveSolidId(copy.id); } },
                       { id: "del", label: "Delete Body", shortcut: "Del", accent: "red", dividerBefore: true, disabled: solidModels.length === 0, run: () => { const tid = activeSolidId || solidModels[0]?.id; if (!tid) return; pushCadUndo(); setSolidModels((ms) => { const n = ms.filter((x) => x.id !== tid); setActiveSolidId(n[0]?.id ?? ""); return n; }); } },
                     ] as ContextMenuItem[])
               }
@@ -7194,9 +9181,139 @@ export default function App() {
                 e.preventDefault();
               }
             }}
+            onPointerDownCapture={(e) => {
+              // Prevent Three.js OrbitControls from treating Ctrl+Left-Click (or clicking sketch profiles while Extrude is open) as a camera Pan/Orbit!
+              if (
+                e.button === 0 &&
+                step === "layout" &&
+                designMode === "model3d" &&
+                !isSketchingIn3d &&
+                pickableSketchesRef.current.length > 0 &&
+                (e.ctrlKey ||
+                  e.metaKey ||
+                  e.shiftKey ||
+                  (fusionDialog?.kind === "createSolid" && fusionDialog.draftSolid?.kind === "extrude"))
+              ) {
+                const ctx = sceneObjectsRef.current;
+                const el = mountRef.current;
+                if (ctx && el) {
+                  const rect = el.getBoundingClientRect();
+                  const ndc = new THREE.Vector2(
+                    ((e.clientX - rect.left) / rect.width) * 2 - 1,
+                    -((e.clientY - rect.top) / rect.height) * 2 + 1
+                  );
+                  raycasterRef.current.setFromCamera(ndc, ctx.camera);
+                  const arrowHits = raycasterRef.current.intersectObjects(extrudeArrowHitRef.current, false);
+                  if (arrowHits.length === 0) {
+                    const skHits = raycasterRef.current.intersectObjects(pickableSketchesRef.current, false);
+                    const hasFill = skHits.some((h) => h.object.userData?.isSketchFill && h.object.userData?.sketchId);
+                    if (hasFill) {
+                      ctx.controls.enabled = false;
+                      window.setTimeout(() => {
+                        if (!extrudeDragRef.current && sceneObjectsRef.current) {
+                          sceneObjectsRef.current.controls.enabled = true;
+                        }
+                      }, 0);
+                    }
+                  }
+                }
+              }
+            }}
             onPointerDown={(e) => {
               if (e.button === 2 && step === "layout" && designMode === "model3d" && !isSketchingIn3d) {
                 rightClick3dStart.current = { x: e.clientX, y: e.clientY };
+              }
+              // 1. Grab & Drag Fusion 3D Blue/Red Pull Arrow when Extrude/Solid dialog is open!
+              if (
+                e.button === 0 &&
+                step === "layout" &&
+                designMode === "model3d" &&
+                !isSketchingIn3d &&
+                fusionDialog?.draftSolid &&
+                extrudeArrowHitRef.current.length > 0
+              ) {
+                const ctx = sceneObjectsRef.current;
+                const el = mountRef.current;
+                if (ctx && el) {
+                  const rect = el.getBoundingClientRect();
+                  const ndc = new THREE.Vector2(
+                    ((e.clientX - rect.left) / rect.width) * 2 - 1,
+                    -((e.clientY - rect.top) / rect.height) * 2 + 1
+                  );
+                  raycasterRef.current.setFromCamera(ndc, ctx.camera);
+                  const arrowHits = raycasterRef.current.intersectObjects(extrudeArrowHitRef.current, false);
+                  if (arrowHits.length > 0) {
+                    e.stopPropagation();
+                    const d = resolveSolidNode(fusionDialog.draftSolid, paramEnv);
+                    const isCut = d.boolOp === "subtract";
+                    const pAxis: SketchPlaneAxis = d.sketchPlane ?? "XY";
+                    const centerCoord = pAxis === "XZ" ? d.yMm : pAxis === "YZ" ? d.xMm : d.zMm;
+                    const baseOffset = isCut ? centerCoord + d.heightMm * 0.5 : centerCoord - d.heightMm * 0.5;
+                    const startSignedDist = isCut ? -d.heightMm : d.heightMm;
+                    const hasOtherBodies = solidModels.some((m) => m.visible && !m.suppressed && m.id !== d.id);
+                    const topZ = job.zZero === "top" ? 0 : job.thicknessMm;
+                    const p0 = new THREE.Vector3(d.xMm, d.yMm, topZ + d.zMm);
+                    const dir3 =
+                      pAxis === "XZ"
+                        ? new THREE.Vector3(0, 1, 0)
+                        : pAxis === "YZ"
+                        ? new THREE.Vector3(1, 0, 0)
+                        : new THREE.Vector3(0, 0, 1);
+                    const p1 = p0.clone().add(dir3);
+                    p0.project(ctx.camera);
+                    p1.project(ctx.camera);
+                    const sx = (p1.x - p0.x) * rect.width * 0.5;
+                    const sy = -(p1.y - p0.y) * rect.height * 0.5;
+                    const sLen = Math.hypot(sx, sy);
+                    const axisScreenX = sLen > 1e-4 ? sx / sLen : 0;
+                    const axisScreenY = sLen > 1e-4 ? sy / sLen : -1;
+                    extrudeDragRef.current = {
+                      startClientX: e.clientX,
+                      startClientY: e.clientY,
+                      startSignedDist,
+                      baseOffset,
+                      planeAxis: pAxis,
+                      axisScreenX,
+                      axisScreenY,
+                      hasOtherBodies,
+                    };
+                    ctx.controls.enabled = false;
+                    setExtrudeDragHud({ x: e.clientX, y: e.clientY, dist: startSignedDist, isCut });
+                    return;
+                  }
+                }
+              }
+              // 1b. 2-Point 3D Measure Tool (click any 2 points on 3D bodies or sketches!)
+              if (
+                e.button === 0 &&
+                step === "layout" &&
+                designMode === "model3d" &&
+                !isSketchingIn3d &&
+                fusionDialog?.kind === "measure"
+              ) {
+                const ctx = sceneObjectsRef.current;
+                const el = mountRef.current;
+                if (ctx && el) {
+                  const rect = el.getBoundingClientRect();
+                  const ndc = new THREE.Vector2(
+                    ((e.clientX - rect.left) / rect.width) * 2 - 1,
+                    -((e.clientY - rect.top) / rect.height) * 2 + 1
+                  );
+                  raycasterRef.current.setFromCamera(ndc, ctx.camera);
+                  const targets: THREE.Object3D[] = [...pickableSolidsRef.current, ...pickableSketchesRef.current];
+                  const hits = raycasterRef.current.intersectObjects(targets, false);
+                  if (hits.length > 0) {
+                    const pt = hits[0].point;
+                    const topZ = job.zZero === "top" ? 0 : job.thicknessMm;
+                    const picked: [number, number, number] = [
+                      Number(pt.x.toFixed(2)),
+                      Number(pt.y.toFixed(2)),
+                      Number((pt.z - topZ).toFixed(2)),
+                    ];
+                    setMeasurePoints((prev) => (prev.length >= 2 ? [picked] : [...prev, picked]));
+                    return;
+                  }
+                }
               }
               if (fusionDialog?.kind === "sketchPlane" && e.button === 0) {
                 const ctx = sceneObjectsRef.current;
@@ -7211,9 +9328,12 @@ export default function App() {
                   const planeHits = raycasterRef.current.intersectObjects(pickablePlanesRef.current, false);
                   if (planeHits.length > 0) {
                     const zVal = Number(planeHits[0].object.userData?.sketchPlaneZ ?? 0);
+                    const pAxis = (planeHits[0].object.userData?.sketchPlaneAxis as SketchPlaneAxis) ?? "XY";
                     setHoveredPlaneLabel("");
                     setFusionDialog(null);
                     setActiveVectorId("");
+                    setSelectedRegionIds([]);
+                    setSketchPlaneAxis(pAxis);
                     setSketchPlaneZMm(zVal);
                     setSketchTool("rect");
                     setIsSketchingIn3d(true);
@@ -7228,10 +9348,121 @@ export default function App() {
                       setHoveredPlaneLabel("");
                       setFusionDialog(null);
                       setActiveVectorId("");
+                      setSelectedRegionIds([]);
+                      setSketchPlaneAxis("XY");
                       setSketchPlaneZMm(faceZ);
                       setSketchTool("rect");
                       setIsSketchingIn3d(true);
                       return;
+                    }
+                  }
+                }
+              }
+              // Click-to-Place Hole (H): clicking ANY 3D solid body face drops the hole right at the clicked (X, Y) spot!
+              if (
+                step === "layout" &&
+                designMode === "model3d" &&
+                !isSketchingIn3d &&
+                fusionDialog?.kind === "createSolid" &&
+                fusionDialog.draftSolid?.kind === "hole" &&
+                e.button === 0 &&
+                !extrudeDragRef.current
+              ) {
+                const ctx = sceneObjectsRef.current;
+                const el = mountRef.current;
+                if (ctx && el) {
+                  const rect = el.getBoundingClientRect();
+                  const ndc = new THREE.Vector2(
+                    ((e.clientX - rect.left) / rect.width) * 2 - 1,
+                    -((e.clientY - rect.top) / rect.height) * 2 + 1
+                  );
+                  raycasterRef.current.setFromCamera(ndc, ctx.camera);
+                  const arrowHits = raycasterRef.current.intersectObjects(extrudeArrowHitRef.current, false);
+                  if (arrowHits.length === 0) {
+                    const solidHits = raycasterRef.current.intersectObjects(pickableSolidsRef.current, false);
+                    if (solidHits.length > 0) {
+                      const pt = solidHits[0].point;
+                      const topZ = job.zZero === "top" ? 0 : job.thicknessMm;
+                      const snapInc = e.shiftKey ? 0.1 : 0.5;
+                      const hx = Number((Math.round(pt.x / snapInc) * snapInc).toFixed(2));
+                      const hy = Number((Math.round(pt.y / snapInc) * snapInc).toFixed(2));
+                      const faceZ = pt.z - topZ;
+                      const cur = fusionDialog.draftSolid;
+                      const hVal = Math.max(1, cur.heightMm);
+                      setFusionDialog({
+                        ...fusionDialog,
+                        draftSolid: {
+                          ...cur,
+                          xMm: hx,
+                          yMm: hy,
+                          zMm: Number((faceZ - hVal * 0.5).toFixed(2)),
+                        },
+                      });
+                      setLastSavedMsg(`Hole placed at X=${hx}, Y=${hy} mm`);
+                      return;
+                    }
+                  }
+                }
+              }
+              // Allow clicking OR Ctrl/Shift+Clicking ANY decomposed sketch region in 3D while Extrude dialog is open (true Fusion multi-profile toggle!)
+              if (
+                step === "layout" &&
+                designMode === "model3d" &&
+                !isSketchingIn3d &&
+                fusionDialog?.kind === "createSolid" &&
+                fusionDialog.draftSolid?.kind === "extrude" &&
+                e.button === 0 &&
+                !extrudeDragRef.current
+              ) {
+                const ctx = sceneObjectsRef.current;
+                const el = mountRef.current;
+                if (ctx && el) {
+                  const rect = el.getBoundingClientRect();
+                  const ndc = new THREE.Vector2(
+                    ((e.clientX - rect.left) / rect.width) * 2 - 1,
+                    -((e.clientY - rect.top) / rect.height) * 2 + 1
+                  );
+                  raycasterRef.current.setFromCamera(ndc, ctx.camera);
+                  const arrowHits = raycasterRef.current.intersectObjects(extrudeArrowHitRef.current, false);
+                  if (arrowHits.length === 0) {
+                    const skHits = raycasterRef.current.intersectObjects(pickableSketchesRef.current, false);
+                    const fillHits = skHits.filter((h) => h.object.userData?.isSketchFill && h.object.userData?.sketchId);
+                    if (fillHits.length > 0) {
+                      const minD = fillHits[0].distance;
+                      const nearFills = fillHits.filter((h) => h.distance - minD <= 0.8);
+                      nearFills.sort((a, b) => Number(a.object.userData?.sketchArea ?? 1e9) - Number(b.object.userData?.sketchArea ?? 1e9));
+                      const pickedId = String(nearFills[0]?.object.userData?.sketchId ?? "");
+                      const pickedReg = resolvedSketchRegions.find((r) => r.id === pickedId);
+                      if (pickedReg && fusionDialog.draftSolid) {
+                        const cur = fusionDialog.draftSolid;
+                        const existingIds =
+                          selectedRegionIds.length > 0
+                            ? selectedRegionIds
+                            : cur.sketchId
+                            ? [cur.sketchId]
+                            : [];
+                        // Toggle clicked profile in/out of the active Extrude (keep at least 1 profile active!)
+                        let nextIds: string[];
+                        if (existingIds.includes(pickedReg.id)) {
+                          nextIds = existingIds.length > 1 ? existingIds.filter((x) => x !== pickedReg.id) : existingIds;
+                        } else {
+                          nextIds = [...existingIds, pickedReg.id];
+                        }
+                        const nextRegs = nextIds
+                          .map((rid) => resolvedSketchRegions.find((r) => r.id === rid))
+                          .filter((r): r is SketchRegion => Boolean(r));
+                        if (nextRegs.length > 0) {
+                          setSelectedRegionIds(nextRegs.map((r) => r.id));
+                          setActiveVectorId(nextRegs[nextRegs.length - 1].id);
+                          const updatedDraft = buildExtrudeDraftFromRegions(nextRegs, cur, cur.boolOp);
+                          setFusionDialog({
+                            ...fusionDialog,
+                            title: nextRegs.length > 1 ? `Extrude (${nextRegs.length} Profiles)` : "Extrude",
+                            draftSolid: updatedDraft,
+                          });
+                        }
+                        return;
+                      }
                     }
                   }
                 }
@@ -7253,17 +9484,30 @@ export default function App() {
                     -((e.clientY - rect.top) / rect.height) * 2 + 1
                   );
                   raycasterRef.current.setFromCamera(ndc, ctx.camera);
+                  // Prioritize clickable sketch profile fills (deterministic innermost-first: zero coplanar flicker!)
+                  raycasterRef.current.params.Line.threshold = 2.5;
+                  const skHits = raycasterRef.current.intersectObjects(pickableSketchesRef.current, false);
+                  if (skHits.length > 0) {
+                    const minD = skHits[0].distance;
+                    const nearHits = skHits.filter((h) => h.distance - minD <= 0.8 && h.object.userData?.sketchId);
+                    const fillHits = nearHits.filter((h) => h.object.userData?.isSketchFill);
+                    const pool = fillHits.length > 0 ? fillHits : nearHits;
+                    pool.sort((a, b) => Number(a.object.userData?.sketchArea ?? 1e9) - Number(b.object.userData?.sketchArea ?? 1e9));
+                    const skid = String(pool[0]?.object.userData?.sketchId ?? "");
+                    if (skid) {
+                      if (e.ctrlKey || e.metaKey || e.shiftKey) {
+                        toggleRegionSelection(skid);
+                      } else {
+                        setSelectedRegionIds([skid]);
+                        setActiveVectorId(skid);
+                      }
+                      return;
+                    }
+                  }
                   const solidHits = raycasterRef.current.intersectObjects(pickableSolidsRef.current, false);
                   if (solidHits.length > 0) {
                     const sid = String(solidHits[0].object.userData?.solidId ?? "");
                     if (sid) setActiveSolidId(sid);
-                  } else if (pickableSketchesRef.current.length > 0) {
-                    raycasterRef.current.params.Line.threshold = 4;
-                    const skHits = raycasterRef.current.intersectObjects(pickableSketchesRef.current, false);
-                    if (skHits.length > 0) {
-                      const skid = String(skHits[0].object.userData?.sketchId ?? "");
-                      if (skid) setActiveVectorId(skid);
-                    }
                   }
                 }
               }
@@ -7293,7 +9537,82 @@ export default function App() {
               }
             }}
             onPointerMove={(e) => {
-              if (fusionDialog?.kind === "sketchPlane" && pickablePlanesRef.current.length > 0) {
+              // 1. Live Dragging of Fusion 3D Extrude Pull Arrow!
+              if (extrudeDragRef.current && fusionDialog?.draftSolid) {
+                const drag = extrudeDragRef.current;
+                const ctx = sceneObjectsRef.current;
+                const camDist = ctx ? ctx.camera.position.distanceTo(ctx.controls.target) : 250;
+                const mmPerPx = Math.max(0.08, camDist / 750);
+                const dxPx = e.clientX - drag.startClientX;
+                const dyPx = e.clientY - drag.startClientY;
+                const rawDelta = (dxPx * drag.axisScreenX + dyPx * drag.axisScreenY) * mmPerPx;
+                const snapInc = e.shiftKey ? 0.1 : 0.5;
+                let signed = Math.round((drag.startSignedDist + rawDelta) / snapInc) * snapInc;
+                if (Math.abs(signed) < 0.5) signed = signed < 0 ? -0.5 : 0.5;
+                if (!drag.hasOtherBodies && signed < 0.5) signed = 0.5;
+                const isCut = drag.hasOtherBodies && signed < 0;
+                const newHeight = Number(Math.abs(signed).toFixed(2));
+                const newCenter = Number((drag.baseOffset + (isCut ? -newHeight * 0.5 : newHeight * 0.5)).toFixed(2));
+                const nextExprs = { ...(fusionDialog.draftSolid.paramExprs ?? {}) };
+                delete nextExprs.heightMm;
+                if (drag.planeAxis === "XZ") delete nextExprs.yMm;
+                else if (drag.planeAxis === "YZ") delete nextExprs.xMm;
+                else delete nextExprs.zMm;
+                setFusionDialog((prev) =>
+                  prev && prev.draftSolid
+                    ? {
+                        ...prev,
+                        draftSolid: {
+                          ...prev.draftSolid,
+                          heightMm: newHeight,
+                          ...(drag.planeAxis === "XZ"
+                            ? { yMm: newCenter }
+                            : drag.planeAxis === "YZ"
+                            ? { xMm: newCenter }
+                            : { zMm: newCenter }),
+                          boolOp: isCut ? "subtract" : "union",
+                          paramExprs: Object.keys(nextExprs).length ? nextExprs : undefined,
+                        },
+                      }
+                    : prev
+                );
+                setExtrudeDragHud({ x: e.clientX, y: e.clientY, dist: Number(signed.toFixed(1)), isCut });
+                return;
+              }
+
+              // 2. Hover feedback on 3D Extrude Pull Arrow
+              if (
+                step === "layout" &&
+                designMode === "model3d" &&
+                !isSketchingIn3d &&
+                fusionDialog?.draftSolid &&
+                extrudeArrowHitRef.current.length > 0
+              ) {
+                const ctx = sceneObjectsRef.current;
+                const el = mountRef.current;
+                if (ctx && el) {
+                  const rect = el.getBoundingClientRect();
+                  const ndc = new THREE.Vector2(
+                    ((e.clientX - rect.left) / rect.width) * 2 - 1,
+                    -((e.clientY - rect.top) / rect.height) * 2 + 1
+                  );
+                  raycasterRef.current.setFromCamera(ndc, ctx.camera);
+                  const hit = raycasterRef.current.intersectObjects(extrudeArrowHitRef.current, false).length > 0;
+                  if (hit !== hoveringExtrudeArrow) {
+                    setHoveringExtrudeArrow(hit);
+                    for (const obj of extrudeArrowHitRef.current) {
+                      const mat = obj.material as THREE.MeshBasicMaterial;
+                      if (mat.visible && obj.userData.baseColor) {
+                        mat.color.setHex(hit ? 0xffffff : obj.userData.baseColor);
+                      }
+                    }
+                    needsRenderRef.current = true;
+                  }
+                }
+              }
+
+              // 3. Hover highlighting on Sketch Planes when choosing a Sketch Plane
+              if (e.buttons === 0 && fusionDialog?.kind === "sketchPlane" && pickablePlanesRef.current.length > 0) {
                 const ctx = sceneObjectsRef.current;
                 const el = mountRef.current;
                 if (ctx && el) {
@@ -7305,26 +9624,119 @@ export default function App() {
                   raycasterRef.current.setFromCamera(ndc, ctx.camera);
                   const hits = raycasterRef.current.intersectObjects(pickablePlanesRef.current, false);
                   const hitObj = hits[0]?.object ?? null;
+                  let changed = false;
                   for (const pl of pickablePlanesRef.current) {
                     const mat = pl.material as THREE.MeshBasicMaterial;
-                    if (pl === hitObj) {
-                      mat.color.setHex(0x0696d7);
-                      mat.opacity = 0.48;
-                    } else {
-                      mat.color.setHex(pl.userData.baseColor ?? 0xf59e0b);
-                      mat.opacity = pl.userData.baseOpacity ?? 0.24;
+                    const baseCol = pl.userData.baseColor ?? 0xf59e0b;
+                    const baseOp = pl.userData.baseOpacity ?? 0.28;
+                    const isHot = pl === hitObj;
+                    // Keep each plane's unique color while making the hovered plane glow vividly & dimming other planes!
+                    const wantColor = baseCol;
+                    const wantOp = isHot ? 0.60 : hitObj ? Math.max(0.11, baseOp * 0.48) : baseOp;
+                    if (mat.color.getHex() !== wantColor || Math.abs(mat.opacity - wantOp) > 0.01) {
+                      mat.color.setHex(wantColor);
+                      mat.opacity = wantOp;
+                      changed = true;
+                    }
+                    const edgeLine = pl.userData.edgeLine as THREE.LineSegments | undefined;
+                    if (edgeLine) {
+                      const eMat = edgeLine.material as THREE.LineBasicMaterial;
+                      const wantEdgeCol = isHot ? 0xffffff : baseCol;
+                      const wantEdgeOp = isHot ? 1.0 : hitObj ? 0.55 : 0.95;
+                      if (eMat.color.getHex() !== wantEdgeCol || Math.abs(eMat.opacity - wantEdgeOp) > 0.01) {
+                        eMat.color.setHex(wantEdgeCol);
+                        eMat.opacity = wantEdgeOp;
+                        changed = true;
+                      }
                     }
                   }
-                  setHoveredPlaneLabel(hitObj ? String(hitObj.userData?.sketchPlaneLabel ?? "") : "");
-                  needsRenderRef.current = true;
+                  const nextLbl = hitObj ? String(hitObj.userData?.sketchPlaneLabel ?? "") : "";
+                  if (nextLbl !== hoveredPlaneLabelRef.current) {
+                    hoveredPlaneLabelRef.current = nextLbl;
+                    setHoveredPlaneLabel(nextLbl);
+                    if (hitObj && typeof hitObj.userData?.baseColor === "number") {
+                      setHoveredPlaneColor(`#${hitObj.userData.baseColor.toString(16).padStart(6, "0")}`);
+                    }
+                  }
+                  if (changed) needsRenderRef.current = true;
                 }
               }
+
+              // 4. Fusion-style 3D Hover Feedback (paused during orbit/drag; only updates React when target changes!)
+              if (e.buttons === 0 && step === "layout" && designMode === "model3d" && !isSketchingIn3d && !fusionDialog) {
+                const ctx = sceneObjectsRef.current;
+                const el = mountRef.current;
+                if (ctx && el) {
+                  const rect = el.getBoundingClientRect();
+                  const ndc = new THREE.Vector2(
+                    ((e.clientX - rect.left) / rect.width) * 2 - 1,
+                    -((e.clientY - rect.top) / rect.height) * 2 + 1
+                  );
+                  raycasterRef.current.setFromCamera(ndc, ctx.camera);
+                  raycasterRef.current.params.Line.threshold = 2.5;
+                  const skHits = raycasterRef.current.intersectObjects(pickableSketchesRef.current, false);
+                  let hoveredSkId = "";
+                  if (skHits.length > 0) {
+                    const minD = skHits[0].distance;
+                    const nearHits = skHits.filter((h) => h.distance - minD <= 0.8 && h.object.userData?.sketchId);
+                    const fillHits = nearHits.filter((h) => h.object.userData?.isSketchFill);
+                    const pool = fillHits.length > 0 ? fillHits : nearHits;
+                    pool.sort((a, b) => Number(a.object.userData?.sketchArea ?? 1e9) - Number(b.object.userData?.sketchArea ?? 1e9));
+                    hoveredSkId = String(pool[0]?.object.userData?.sketchId ?? "");
+                  }
+                  let changed = false;
+                  for (const obj of pickableSketchesRef.current) {
+                    if (obj.userData?.isSketchFill) {
+                      const mat = (obj as THREE.Mesh).material as THREE.MeshBasicMaterial;
+                      const targetOp = obj.userData.sketchId === hoveredSkId ? 0.44 : (obj.userData.baseOpacity ?? 0.14);
+                      if (Math.abs(mat.opacity - targetOp) > 0.01) {
+                        mat.opacity = targetOp;
+                        changed = true;
+                      }
+                    }
+                  }
+                  if (changed) needsRenderRef.current = true;
+
+                  let nextInfo = "";
+                  if (hoveredSkId) {
+                    const reg = resolvedSketchRegions.find((r) => r.id === hoveredSkId);
+                    const sk = !reg ? resolvedVectorShapes.find((s) => s.id === hoveredSkId) : undefined;
+                    if (reg) {
+                      nextInfo = `Sketch Profile: ${reg.name} (${reg.widthMm.toFixed(1)}×${reg.heightMm.toFixed(1)} mm) · Click to select · E to Extrude`;
+                    } else if (sk) {
+                      nextInfo = `Sketch Profile: ${sk.name} (${sk.widthMm.toFixed(1)}×${sk.heightMm.toFixed(1)} mm) · Click to select · E to Extrude`;
+                    }
+                  } else {
+                    const solidHits = raycasterRef.current.intersectObjects(pickableSolidsRef.current, false);
+                    if (solidHits.length > 0) {
+                      const sid = String(solidHits[0].object.userData?.solidId ?? "");
+                      const body = effectiveSolidModels.find((m) => m.id === sid);
+                      if (body) {
+                        const topFaceZ = (body.zMm + body.heightMm * 0.5).toFixed(1);
+                        nextInfo = `Body: ${body.name} (${body.widthMm.toFixed(1)}×${body.depthMm.toFixed(1)}×${body.heightMm.toFixed(1)} mm · Top Z=${topFaceZ}) · Double-click to Edit`;
+                      }
+                    }
+                  }
+                  if (nextInfo !== hovered3dInfoRef.current) {
+                    hovered3dInfoRef.current = nextInfo;
+                    setHovered3dInfo(nextInfo);
+                  }
+                }
+              }
+
               if (sculpt3dActive && step === "relief") {
                 raycastSculpt(e.clientX, e.clientY, sculptingNow.current, false);
               }
             }}
             onPointerUp={(e) => {
               sculptingNow.current = false;
+              if (extrudeDragRef.current) {
+                extrudeDragRef.current = null;
+                setExtrudeDragHud(null);
+                const ctx = sceneObjectsRef.current;
+                if (ctx) ctx.controls.enabled = true;
+                return;
+              }
               if (e.button === 2 && rightClick3dStart.current && step === "layout" && designMode === "model3d" && !isSketchingIn3d) {
                 const moved = Math.hypot(e.clientX - rightClick3dStart.current.x, e.clientY - rightClick3dStart.current.y);
                 rightClick3dStart.current = null;
@@ -7336,6 +9748,14 @@ export default function App() {
             onPointerLeave={() => {
               sculptingNow.current = false;
               setHoveredPlaneLabel("");
+              setHovered3dInfo("");
+              setHoveringExtrudeArrow(false);
+              if (extrudeDragRef.current) {
+                extrudeDragRef.current = null;
+                setExtrudeDragHud(null);
+                const ctx = sceneObjectsRef.current;
+                if (ctx) ctx.controls.enabled = true;
+              }
               if (sceneObjectsRef.current?.brushRing) sceneObjectsRef.current.brushRing.visible = false;
             }}
             style={{
@@ -7345,15 +9765,67 @@ export default function App() {
               height: "100%",
               overflow: "hidden",
               cursor:
-                fusionDialog?.kind === "sketchPlane"
+                extrudeDragHud || hoveringExtrudeArrow
+                  ? "ns-resize"
+                  : fusionDialog?.kind === "measure"
+                  ? "crosshair"
+                  : fusionDialog?.kind === "sketchPlane"
                   ? hoveredPlaneLabel
                     ? "pointer"
                     : "crosshair"
+                  : hovered3dInfo
+                  ? "pointer"
                   : sculpt3dActive && step === "relief"
                   ? "crosshair"
                   : "default",
             }}
           />
+
+          {/* Floating Fusion 3D Hover Status Pill (Bottom-Left above Timeline) */}
+          {step === "layout" && designMode === "model3d" && !isSketchingIn3d && hovered3dInfo && !extrudeDragHud && (
+            <div
+              style={{
+                position: "absolute",
+                bottom: 44,
+                left: 14,
+                zIndex: 28,
+                padding: "4px 10px",
+                borderRadius: 5,
+                background: "rgba(32, 34, 37, 0.92)",
+                border: "1px solid #0696d7",
+                color: "#e2e8f0",
+                fontSize: 11,
+                fontWeight: 600,
+                pointerEvents: "none",
+                boxShadow: "0 4px 12px rgba(0,0,0,0.45)",
+              }}
+            >
+              {hovered3dInfo}
+            </div>
+          )}
+
+          {/* Floating Live Distance Badge while dragging the 3D Blue/Red Extrude Pull Arrow */}
+          {extrudeDragHud && (
+            <div
+              style={{
+                position: "fixed",
+                left: extrudeDragHud.x + 16,
+                top: extrudeDragHud.y - 16,
+                zIndex: 150,
+                padding: "4px 9px",
+                borderRadius: 5,
+                background: "rgba(15, 23, 42, 0.95)",
+                border: `1px solid ${extrudeDragHud.isCut ? "#ef4444" : "#38bdf8"}`,
+                color: extrudeDragHud.isCut ? "#fca5a5" : "#e0f2fe",
+                fontSize: 12,
+                fontWeight: 700,
+                pointerEvents: "none",
+                boxShadow: "0 6px 18px rgba(0,0,0,0.6)",
+              }}
+            >
+              {extrudeDragHud.dist >= 0 ? `+${extrudeDragHud.dist.toFixed(1)}` : extrudeDragHud.dist.toFixed(1)} mm · {extrudeDragHud.isCut ? "Cut" : "Join"}
+            </div>
+          )}
 
           {/* Floating Top-Right 3D Camera Preset Bar */}
           {step !== "layout" && (

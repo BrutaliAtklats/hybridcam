@@ -1,20 +1,31 @@
 import React from "react";
+import { DesignIcon } from "../DesignIcons";
 import { ParamInput } from "../ParametricModal";
 import { UI } from "../uiTheme";
-import { VectorRole, VectorShape } from "../vectorSketch";
+import { SketchPlaneAxis, SketchRegion, VectorRole, VectorShape } from "../vectorSketch";
+import { SketchTraceImage } from "../VectorSketchView";
 
 interface Props {
+  sketchPlaneAxis?: SketchPlaneAxis;
   sketchPlaneZMm: number;
+  units?: "mm" | "in";
   snapToGrid: boolean;
   snapStepMm: number;
   showDimensions: boolean;
+  traceImage?: SketchTraceImage | null;
+  onChangeTraceImage?: (next: SketchTraceImage | null) => void;
   activeShape: VectorShape | null;
   resolvedShape: VectorShape | null;
+  activeRegion?: SketchRegion | null;
+  selectedRegionCount?: number;
   paramEnv: Record<string, number>;
   onChangeSnap: (v: boolean) => void;
   onChangeSnapStep: (step: number) => void;
   onChangeShowDimensions: (v: boolean) => void;
   onPatchShape: (id: string, patch: Partial<VectorShape>) => void;
+  onExtrudeRegion?: (reg: SketchRegion) => void;
+  onExtrudeSelected?: () => void;
+  onClearMultiSelect?: () => void;
   onApplyConstraint: (kind: "concentric" | "equal" | "alignH" | "alignV") => void;
   onProjectActiveSolid: () => void;
   onOpenSketchPattern: () => void;
@@ -22,17 +33,26 @@ interface Props {
 }
 
 export const FusionSketchPalette: React.FC<Props> = ({
+  sketchPlaneAxis = "XY",
   sketchPlaneZMm,
+  units = "mm",
   snapToGrid,
   snapStepMm,
   showDimensions,
+  traceImage = null,
+  onChangeTraceImage,
   activeShape,
   resolvedShape,
+  activeRegion = null,
+  selectedRegionCount = 0,
   paramEnv,
   onChangeSnap,
   onChangeSnapStep,
   onChangeShowDimensions,
   onPatchShape,
+  onExtrudeRegion,
+  onExtrudeSelected,
+  onClearMultiSelect,
   onApplyConstraint,
   onProjectActiveSolid,
   onOpenSketchPattern,
@@ -72,7 +92,9 @@ export const FusionSketchPalette: React.FC<Props> = ({
     >
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid #3c3f44", paddingBottom: 6 }}>
         <span style={{ fontSize: 12, fontWeight: 700, letterSpacing: "0.03em", color: "#ffffff" }}>SKETCH PALETTE</span>
-        <span style={{ fontSize: 10, color: "#9aa0a6" }}>Z = {sketchPlaneZMm.toFixed(1)}mm</span>
+        <span style={{ fontSize: 10, color: sketchPlaneAxis === "XZ" ? "#06b6d4" : sketchPlaneAxis === "YZ" ? "#ec4899" : "#9aa0a6", fontWeight: 700 }}>
+          {sketchPlaneAxis} · {sketchPlaneAxis === "XZ" ? "Y" : sketchPlaneAxis === "YZ" ? "X" : "Z"}={units === "in" ? `${(sketchPlaneZMm / 25.4).toFixed(2)}"` : `${sketchPlaneZMm.toFixed(1)}mm`}
+        </span>
       </div>
 
       {/* Options */}
@@ -115,31 +137,248 @@ export const FusionSketchPalette: React.FC<Props> = ({
       <div style={{ display: "flex", flexDirection: "column", gap: 4, borderTop: "1px solid #334155", paddingTop: 8 }}>
         <span style={{ fontSize: 10, fontWeight: 700, color: "#94a3b8", letterSpacing: "0.06em" }}>CONSTRAINTS & PROJECT</span>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4 }}>
-          <button type="button" disabled={!activeShape} onClick={() => onApplyConstraint("concentric")} style={{ ...UI.btnSecondary, fontSize: 10, padding: "4px 6px" }}>
-            ◎ Concentric
+          <button
+            type="button"
+            disabled={!activeShape}
+            onClick={() => onApplyConstraint("concentric")}
+            style={{ ...UI.btnSecondary, fontSize: 10, padding: "4px 6px", display: "flex", alignItems: "center", justifyContent: "center", gap: 5 }}
+          >
+            <DesignIcon name="sketchConcentric" size={14} />
+            <span>Concentric</span>
           </button>
-          <button type="button" disabled={!activeShape} onClick={() => onApplyConstraint("equal")} style={{ ...UI.btnSecondary, fontSize: 10, padding: "4px 6px" }}>
-            = Equal Size
+          <button
+            type="button"
+            disabled={!activeShape}
+            onClick={() => onApplyConstraint("equal")}
+            style={{ ...UI.btnSecondary, fontSize: 10, padding: "4px 6px", display: "flex", alignItems: "center", justifyContent: "center", gap: 5 }}
+          >
+            <DesignIcon name="sketchEqual" size={14} />
+            <span>Equal Size</span>
           </button>
-          <button type="button" disabled={!activeShape} onClick={() => onApplyConstraint("alignH")} style={{ ...UI.btnSecondary, fontSize: 10, padding: "4px 6px" }}>
-            ― Horizontal
+          <button
+            type="button"
+            disabled={!activeShape}
+            onClick={() => onApplyConstraint("alignH")}
+            style={{ ...UI.btnSecondary, fontSize: 10, padding: "4px 6px", display: "flex", alignItems: "center", justifyContent: "center", gap: 5 }}
+          >
+            <DesignIcon name="sketchHoriz" size={14} />
+            <span>Horizontal</span>
           </button>
-          <button type="button" disabled={!activeShape} onClick={() => onApplyConstraint("alignV")} style={{ ...UI.btnSecondary, fontSize: 10, padding: "4px 6px" }}>
-            | Vertical
+          <button
+            type="button"
+            disabled={!activeShape}
+            onClick={() => onApplyConstraint("alignV")}
+            style={{ ...UI.btnSecondary, fontSize: 10, padding: "4px 6px", display: "flex", alignItems: "center", justifyContent: "center", gap: 5 }}
+          >
+            <DesignIcon name="sketchVert" size={14} />
+            <span>Vertical</span>
           </button>
-          <button type="button" onClick={onProjectActiveSolid} style={{ ...UI.btnSecondary, fontSize: 10, padding: "4px 6px", color: "#c084fc" }}>
-            Project 3D (P)
+          <button
+            type="button"
+            onClick={onProjectActiveSolid}
+            style={{ ...UI.btnSecondary, fontSize: 10, padding: "4px 6px", color: "#c084fc", display: "flex", alignItems: "center", justifyContent: "center", gap: 5 }}
+          >
+            <DesignIcon name="sketchProject" size={14} />
+            <span>Project (P)</span>
           </button>
-          <button type="button" disabled={!activeShape} onClick={onOpenSketchPattern} style={{ ...UI.btnSecondary, fontSize: 10, padding: "4px 6px", color: "#38bdf8" }}>
-            ⊞ Pattern
+          <button
+            type="button"
+            disabled={!activeShape}
+            onClick={onOpenSketchPattern}
+            style={{ ...UI.btnSecondary, fontSize: 10, padding: "4px 6px", color: "#38bdf8", display: "flex", alignItems: "center", justifyContent: "center", gap: 5 }}
+          >
+            <DesignIcon name="sketchPattern" size={14} />
+            <span>Pattern</span>
           </button>
         </div>
       </div>
+
+      {/* Reference Trace Image Canvas (Upload PNG/JPG + Opacity + Calibrate Width) */}
+      {onChangeTraceImage && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 5, borderTop: "1px solid #334155", paddingTop: 8 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <span style={{ fontSize: 10, fontWeight: 700, color: "#94a3b8", letterSpacing: "0.06em" }}>TRACE CANVAS</span>
+            {traceImage && (
+              <button
+                type="button"
+                onClick={() => onChangeTraceImage(null)}
+                style={{ background: "transparent", border: "none", color: "#f87171", fontSize: 10, cursor: "pointer" }}
+              >
+                Remove
+              </button>
+            )}
+          </div>
+          {!traceImage ? (
+            <label style={{ ...UI.btnSecondary, fontSize: 10.5, padding: "5px 8px", textAlign: "center", cursor: "pointer" }}>
+              📷 Load Trace Image (PNG/JPG)
+              <input
+                type="file"
+                accept="image/*"
+                style={{ display: "none" }}
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (!f) return;
+                  e.target.value = "";
+                  const reader = new FileReader();
+                  reader.onload = () => {
+                    const dataUrl = String(reader.result || "");
+                    const img = new Image();
+                    img.onload = () => {
+                      const aspect = img.width / Math.max(1, img.height);
+                      const wMm = 120;
+                      onChangeTraceImage({
+                        dataUrl,
+                        widthMm: wMm,
+                        heightMm: Number((wMm / aspect).toFixed(1)),
+                        opacity: 0.45,
+                        offsetXMm: 0,
+                        offsetYMm: 0,
+                      });
+                    };
+                    img.src = dataUrl;
+                  };
+                  reader.readAsDataURL(f);
+                }}
+              />
+            </label>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 10.5 }}>
+              <label style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                <span style={{ color: "#94a3b8" }}>Opacity</span>
+                <input
+                  type="range"
+                  min={10}
+                  max={100}
+                  step={5}
+                  value={Math.round(traceImage.opacity * 100)}
+                  onChange={(e) => onChangeTraceImage({ ...traceImage, opacity: Number(e.target.value) / 100 })}
+                  style={{ flex: 1 }}
+                />
+                <span>{Math.round(traceImage.opacity * 100)}%</span>
+              </label>
+              <label style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                <span style={{ color: "#94a3b8" }}>Calibrate W (mm)</span>
+                <input
+                  type="number"
+                  min={5}
+                  step={5}
+                  value={traceImage.widthMm}
+                  onChange={(e) => {
+                    const nw = Math.max(5, Number(e.target.value) || 50);
+                    const ratio = traceImage.heightMm / Math.max(1, traceImage.widthMm);
+                    onChangeTraceImage({ ...traceImage, widthMm: nw, heightMm: Number((nw * ratio).toFixed(1)) });
+                  }}
+                  style={{ ...UI.input, width: 72, padding: "2px 4px", fontSize: 11 }}
+                />
+              </label>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Multi-Profile Selection Card (Ctrl+Click / Shift+Click / Box Select) */}
+      {selectedRegionCount >= 2 && (
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            gap: 6,
+            borderTop: "1px solid #334155",
+            paddingTop: 8,
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <span style={{ fontSize: 11, fontWeight: 700, color: "#38bdf8" }}>◈ {selectedRegionCount} Profiles Selected</span>
+            {onClearMultiSelect && (
+              <button
+                type="button"
+                onClick={onClearMultiSelect}
+                style={{ background: "transparent", border: "none", color: "#94a3b8", fontSize: 10, cursor: "pointer" }}
+              >
+                Clear
+              </button>
+            )}
+          </div>
+          {onExtrudeSelected && (
+            <button
+              type="button"
+              onClick={onExtrudeSelected}
+              style={{
+                padding: "7px 8px",
+                borderRadius: 6,
+                border: "1px solid #0696d7",
+                background: "#0696d7",
+                color: "#ffffff",
+                fontWeight: 700,
+                fontSize: 11.5,
+                cursor: "pointer",
+              }}
+            >
+              ↑ Extrude {selectedRegionCount} Profiles (E)
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Selected Intersected / Split Region Card */}
+      {selectedRegionCount < 2 && !activeShape && activeRegion && activeRegion.isDerivedRegion && (
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            gap: 6,
+            borderTop: "1px solid #334155",
+            paddingTop: 8,
+          }}
+        >
+          <div style={{ fontSize: 11, fontWeight: 700, color: "#38bdf8" }}>◈ {activeRegion.name}</div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4, fontSize: 10.5, color: "#cbd5e1" }}>
+            <div>Size: <strong>{activeRegion.widthMm.toFixed(1)}×{activeRegion.heightMm.toFixed(1)}</strong></div>
+            <div>Area: <strong>{activeRegion.area.toFixed(1)} mm²</strong></div>
+            <div>Center: <strong>{activeRegion.xMm.toFixed(1)}, {activeRegion.yMm.toFixed(1)}</strong></div>
+            <div>Holes: <strong>{activeRegion.holes.length}</strong></div>
+          </div>
+          {onExtrudeRegion && (
+            <button
+              type="button"
+              onClick={() => onExtrudeRegion(activeRegion)}
+              style={{
+                padding: "6px 8px",
+                borderRadius: 6,
+                border: "1px solid #0696d7",
+                background: "rgba(6, 150, 215, 0.25)",
+                color: "#ffffff",
+                fontWeight: 700,
+                fontSize: 11,
+                cursor: "pointer",
+              }}
+            >
+              ↑ Extrude Region (E)
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Selected Profile Parametric Editor */}
       {activeShape && resolvedShape && (
         <div style={{ display: "flex", flexDirection: "column", gap: 7, borderTop: "1px solid #334155", paddingTop: 8 }}>
           <div style={{ fontSize: 11, fontWeight: 700, color: "#93c5fd" }}>{activeShape.name}</div>
+          {activeShape.kind === "text" && (
+            <label style={{ display: "flex", flexDirection: "column", gap: 2, fontSize: 11, color: "#94a3b8" }}>
+              <span>Text String</span>
+              <input
+                type="text"
+                value={activeShape.text ?? ""}
+                onChange={(e) =>
+                  onPatchShape(activeShape.id, {
+                    text: e.target.value,
+                    name: `Text: ${(e.target.value || "Text").slice(0, 14)}`,
+                  })
+                }
+                style={{ ...UI.input, padding: "4px 6px", fontSize: 11.5, fontWeight: 600 }}
+              />
+            </label>
+          )}
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
             <ParamInput
               label="Width"
@@ -175,6 +414,24 @@ export const FusionSketchPalette: React.FC<Props> = ({
               expr={activeShape.paramExprs?.cornerRadiusMm}
               env={paramEnv}
               onChange={(v, ex) => patchParam("cornerRadiusMm", Math.max(0, v), ex)}
+            />
+            <ParamInput
+              label="Chamfer"
+              value={resolvedShape.chamferMm ?? 0}
+              env={paramEnv}
+              onChange={(v) =>
+                onPatchShape(activeShape.id, {
+                  chamferMm: Math.max(0, Number(v.toFixed(2))),
+                  ...(v > 0 ? { cornerRadiusMm: 0, dogboneMode: "none" } : {}),
+                })
+              }
+            />
+            <ParamInput
+              label="Rotate °"
+              value={resolvedShape.rotationDeg}
+              expr={activeShape.paramExprs?.rotationDeg}
+              env={paramEnv}
+              onChange={(v, ex) => patchParam("rotationDeg", v, ex)}
             />
             <ParamInput
               label="Depth"

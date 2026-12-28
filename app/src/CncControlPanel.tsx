@@ -36,9 +36,11 @@ const DEFAULT_STATUS: CncStatusSnapshot = {
 export const CncControlPanel: React.FC<{
   gcodeText: string;
   defaultRpm: number;
+  safeZMm?: number;
+  units?: "mm" | "in";
   onStatusMsg: (msg: string) => void;
   onLiveWpos?: (wpos: [number, number, number], connected: boolean) => void;
-}> = ({ gcodeText, defaultRpm, onStatusMsg, onLiveWpos }) => {
+}> = ({ gcodeText, defaultRpm, safeZMm = 15, units = "mm", onStatusMsg, onLiveWpos }) => {
   const [ports, setPorts] = useState<string[]>([]);
   const [selectedPort, setSelectedPort] = useState<string>("");
   const [baud, setBaud] = useState<number>(115200);
@@ -127,8 +129,12 @@ export const CncControlPanel: React.FC<{
       return;
     }
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    let detectedG20 = false;
+    let detectedG21 = false;
     for (const rawLine of gcodeText.split(/\r?\n/)) {
       const line = rawLine.replace(/\(.*?\)|;.*$/g, "");
+      if (/\bG20\b/i.test(line)) detectedG20 = true;
+      if (/\bG21\b/i.test(line)) detectedG21 = true;
       const xm = line.match(/X(-?\d+(?:\.\d+)?)/i);
       const ym = line.match(/Y(-?\d+(?:\.\d+)?)/i);
       if (xm) {
@@ -146,19 +152,27 @@ export const CncControlPanel: React.FC<{
       onStatusMsg("No XY coordinates found in G-code to frame");
       return;
     }
+    const isInch = detectedG20 && !detectedG21 ? true : detectedG21 ? false : units === "in";
+    const unitCode = isInch ? "G20" : "G21";
+    const dec = isInch ? 4 : 3;
+    const safeZVal = isInch ? Math.max(0.25, safeZMm / 25.4) : Math.max(5, safeZMm);
+    const frameFeed = isInch ? Math.max(30, jogFeed / 25.4).toFixed(1) : String(Math.max(800, jogFeed));
+    const unitSuffix = isInch ? "in" : "mm";
     const frameLines = [
       "M5",
-      "G90 G21",
-      "G0 Z15.000",
-      `G0 X${minX.toFixed(3)} Y${minY.toFixed(3)}`,
-      `G1 X${maxX.toFixed(3)} Y${minY.toFixed(3)} F${Math.max(800, jogFeed)}`,
-      `G1 X${maxX.toFixed(3)} Y${maxY.toFixed(3)} F${Math.max(800, jogFeed)}`,
-      `G1 X${minX.toFixed(3)} Y${maxY.toFixed(3)} F${Math.max(800, jogFeed)}`,
-      `G1 X${minX.toFixed(3)} Y${minY.toFixed(3)} F${Math.max(800, jogFeed)}`,
+      `G90 ${unitCode}`,
+      `G0 Z${safeZVal.toFixed(dec)}`,
+      `G0 X${minX.toFixed(dec)} Y${minY.toFixed(dec)}`,
+      `G1 X${maxX.toFixed(dec)} Y${minY.toFixed(dec)} F${frameFeed}`,
+      `G1 X${maxX.toFixed(dec)} Y${maxY.toFixed(dec)} F${frameFeed}`,
+      `G1 X${minX.toFixed(dec)} Y${maxY.toFixed(dec)} F${frameFeed}`,
+      `G1 X${minX.toFixed(dec)} Y${minY.toFixed(dec)} F${frameFeed}`,
     ];
     try {
       await invoke("start_gcode_stream_ipc", { lines: frameLines });
-      onStatusMsg(`Framing dry-run: X[${minX.toFixed(1)}..${maxX.toFixed(1)}] Y[${minY.toFixed(1)}..${maxY.toFixed(1)}] mm (Spindle OFF)`);
+      onStatusMsg(
+        `Framing dry-run: X[${minX.toFixed(isInch ? 2 : 1)}..${maxX.toFixed(isInch ? 2 : 1)}] Y[${minY.toFixed(isInch ? 2 : 1)}..${maxY.toFixed(isInch ? 2 : 1)}] ${unitSuffix} at Safe Z ${safeZVal.toFixed(isInch ? 3 : 1)} ${unitSuffix} (Spindle OFF)`
+      );
     } catch (err) {
       onStatusMsg(String(err));
     }

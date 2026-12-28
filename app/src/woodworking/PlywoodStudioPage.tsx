@@ -11,6 +11,7 @@ import {
   PlywoodConfig,
 } from "./plywoodEngine";
 import { Plywood3DPreview } from "./Plywood3DPreview";
+import { usePersistedWoodworkingState } from "./woodworkingStorage";
 import { DogboneStyle, WoodworkingSendPayload } from "./woodworkingTypes";
 
 interface PlywoodStudioPageProps {
@@ -45,14 +46,14 @@ const SHEET_PRESETS: Array<{ label: string; w: number; d: number }> = [
 ];
 
 export const PlywoodStudioPage: React.FC<PlywoodStudioPageProps> = ({ job, solidModels, incomingBuilder, onSendPayload, onOpenCutList }) => {
-  const [cfg, setCfg] = useState<PlywoodConfig>(() => ({
+  const [cfg, setCfg] = usePersistedWoodworkingState<PlywoodConfig>("plywood.cfg", () => ({
     ...DEFAULT_PLYWOOD_CONFIG,
     sheetWidthMm: Math.max(300, job.widthMm),
     sheetDepthMm: Math.max(300, job.depthMm),
     thicknessMm: Math.max(3, Math.min(30, job.thicknessMm)),
     ...(incomingBuilder ? { builder: incomingBuilder.builder } : {}),
   }));
-  const lastIncomingBuilderRef = useRef<number>(incomingBuilder?.seq ?? 0);
+  const lastIncomingBuilderRef = useRef<number>(0);
   useEffect(() => {
     if (!incomingBuilder || incomingBuilder.seq === lastIncomingBuilderRef.current) return;
     lastIncomingBuilderRef.current = incomingBuilder.seq;
@@ -61,7 +62,7 @@ export const PlywoodStudioPage: React.FC<PlywoodStudioPageProps> = ({ job, solid
     setZoom(1);
     setPan({ x: 0, y: 0 });
   }, [incomingBuilder]);
-  const [viewMode, setViewMode] = useState<"sheet" | "iso3d">("sheet");
+  const [viewMode, setViewMode] = usePersistedWoodworkingState<"sheet" | "iso3d">("plywood.viewMode", "sheet");
   const [activeSheetIdx, setActiveSheetIdx] = useState(0);
   const [hoveredPartId, setHoveredPartId] = useState<string | null>(null);
   const [explodeAmount, setExplodeAmount] = useState(0);

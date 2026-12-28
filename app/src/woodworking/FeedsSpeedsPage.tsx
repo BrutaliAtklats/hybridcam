@@ -9,6 +9,7 @@ import {
   WOOD_MATERIALS,
   WoodMaterialId,
 } from "./feedsEngine";
+import { usePersistedWoodworkingState } from "./woodworkingStorage";
 
 interface FeedsSpeedsPageProps {
   onApplyFeedsToOps?: (feeds: { feedMmMin: number; plungeMmMin: number; rpm: number; stepdownMm: number; label: string }) => void;
@@ -25,7 +26,7 @@ const BIT_PRESETS: Array<{ label: string; style: RouterBitStyle; diamMm: number;
 ];
 
 export const FeedsSpeedsPage: React.FC<FeedsSpeedsPageProps> = ({ onApplyFeedsToOps }) => {
-  const [inp, setInp] = useState<FeedsSpeedsInput>(DEFAULT_FEEDS_INPUT);
+  const [inp, setInp] = usePersistedWoodworkingState<FeedsSpeedsInput>("feeds.inp", DEFAULT_FEEDS_INPUT);
   const [appliedBanner, setAppliedBanner] = useState<string | null>(null);
 
   const patch = (p: Partial<FeedsSpeedsInput>) => {

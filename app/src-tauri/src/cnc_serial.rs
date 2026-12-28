@@ -36,7 +36,7 @@ struct CommTimeouts {
 }
 
 #[cfg(windows)]
-#[link(name = "kernel32")]
+#[cfg_attr(not(all(target_arch = "x86", target_env = "gnu")), link(name = "kernel32"))]
 extern "system" {
     fn QueryDosDeviceW(lp_device_name: *const u16, lp_target_path: *mut u16, ucch_max: u32) -> u32;
     fn CreateFileW(
@@ -90,6 +90,8 @@ pub struct CncStatusSnapshot {
     pub logs: Vec<String>,
 }
 
+const GRBL_RX_BUFFER_LIMIT: usize = 127;
+
 struct SerialInner {
     connected: bool,
     port: String,
@@ -99,12 +101,16 @@ struct SerialInner {
     wco: [f64; 3],
     feed_ovr: u32,
     spindle_ovr: u32,
-    tx_queue: VecDeque<Vec<u8>>,
+    /// Immediate single-byte GRBL realtime commands ('?', '!', '~', 0x18, overrides) — bypass RX line buffer.
+    rt_queue: VecDeque<u8>,
+    /// Manual MDI commands queued for character-counted dispatch.
+    mdi_queue: VecDeque<Vec<u8>>,
+    /// Byte lengths of sent lines currently occupying GRBL's 128-byte serial RX buffer awaiting `ok`/`error`.
+    in_flight_lengths: VecDeque<usize>,
     stream_lines: Vec<String>,
     stream_index: usize,
     streaming: bool,
     paused: bool,
-    waiting_ack: bool,
     disconnect_req: bool,
     logs: VecDeque<String>,
 }
@@ -120,12 +126,13 @@ impl Default for SerialInner {
             wco: [0.0; 3],
             feed_ovr: 100,
             spindle_ovr: 100,
-            tx_queue: VecDeque::new(),
+            rt_queue: VecDeque::new(),
+            mdi_queue: VecDeque::new(),
+            in_flight_lengths: VecDeque::with_capacity(32),
             stream_lines: Vec::new(),
             stream_index: 0,
             streaming: false,
             paused: false,
-            waiting_ack: false,
             disconnect_req: false,
             logs: VecDeque::with_capacity(120),
         }
@@ -133,6 +140,10 @@ impl Default for SerialInner {
 }
 
 impl SerialInner {
+    fn in_flight_bytes(&self) -> usize {
+        self.in_flight_lengths.iter().sum()
+    }
+
     fn push_log(&mut self, msg: String) {
         if self.logs.len() >= 100 {
             self.logs.pop_front();
@@ -195,17 +206,27 @@ impl SerialInner {
         }
 
         if trimmed.eq_ignore_ascii_case("ok") || trimmed.starts_with("ok ") {
-            self.waiting_ack = false;
+            self.in_flight_lengths.pop_front();
             return;
         }
 
-        if trimmed.to_lowercase().starts_with("error:") || trimmed.to_lowercase().starts_with("alarm:") {
-            self.waiting_ack = false;
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.starts_with("grbl ") {
+            // Controller reset / boot banner: RX buffer was cleared on hardware
+            self.in_flight_lengths.clear();
             self.push_log(format!("<< {trimmed}"));
-            if trimmed.to_lowercase().starts_with("alarm:") {
+            return;
+        }
+
+        if lower.starts_with("error:") || lower.starts_with("alarm:") {
+            if lower.starts_with("error:") {
+                self.in_flight_lengths.pop_front();
+            } else {
+                self.in_flight_lengths.clear();
                 self.streaming = false;
                 self.state = "Alarm".to_string();
             }
+            self.push_log(format!("<< {trimmed}"));
             return;
         }
 
@@ -258,9 +279,9 @@ fn open_windows_serial(port: &str, baud: u32) -> Result<*mut c_void, String> {
     }
 
     let mut timeouts = CommTimeouts {
-        read_interval_timeout: 5,
+        read_interval_timeout: 2,
         read_total_timeout_multiplier: 0,
-        read_total_timeout_constant: 15,
+        read_total_timeout_constant: 3,
         write_total_timeout_multiplier: 0,
         write_total_timeout_constant: 200,
     };
@@ -301,7 +322,24 @@ pub fn list_serial_ports_ipc() -> Vec<String> {
     }
     #[cfg(not(windows))]
     {
-        Vec::new()
+        let mut ports = Vec::new();
+        if let Ok(entries) = std::fs::read_dir("/dev") {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                let is_serial = name.starts_with("ttyUSB")
+                    || name.starts_with("ttyACM")
+                    || name.starts_with("cu.usbserial")
+                    || name.starts_with("cu.usbmodem")
+                    || name.starts_with("cu.wchusbserial")
+                    || name.starts_with("tty.usbserial")
+                    || name.starts_with("tty.usbmodem");
+                if is_serial {
+                    ports.push(format!("/dev/{name}"));
+                }
+            }
+        }
+        ports.sort();
+        ports
     }
 }
 
@@ -330,9 +368,10 @@ pub fn connect_serial_ipc(port: String, baud: u32) -> Result<(), String> {
             guard.connected = true;
             guard.port = port.clone();
             guard.state = "Idle".to_string();
-            guard.push_log(format!("Connected to {port} @ {baud} baud"));
-            // Wake GRBL with a soft newline + status query
-            guard.tx_queue.push_back(b"\r\n?".to_vec());
+            guard.push_log(format!("Connected to {port} @ {baud} baud (128B lookahead buffer active)"));
+            // Wake GRBL with a soft newline + realtime status query
+            guard.rt_queue.push_back(b'\n');
+            guard.rt_queue.push_back(b'?');
         }
 
         std::thread::spawn(move || {
@@ -342,28 +381,60 @@ pub fn connect_serial_ipc(port: String, baud: u32) -> Result<(), String> {
             let mut last_poll = Instant::now();
 
             loop {
-                let mut to_write: Vec<Vec<u8>> = Vec::new();
+                let mut to_write: Vec<u8> = Vec::new();
                 let mut should_exit = false;
+                let mut is_streaming_now = false;
                 {
                     if let Ok(mut guard) = arc.lock() {
                         if guard.disconnect_req {
                             should_exit = true;
                         } else {
-                            while let Some(pkt) = guard.tx_queue.pop_front() {
-                                to_write.push(pkt);
+                            is_streaming_now = guard.streaming && !guard.paused;
+                            // 1. Dispatch realtime single-byte commands immediately (zero RX buffer cost)
+                            while let Some(rt_byte) = guard.rt_queue.pop_front() {
+                                to_write.push(rt_byte);
                             }
-                            if guard.streaming
+                            if last_poll.elapsed() >= Duration::from_millis(200) {
+                                to_write.push(b'?');
+                                last_poll = Instant::now();
+                            }
+
+                            // 2. Dispatch character-counted MDI lines whenever RX buffer has room
+                            while let Some(front_len) = guard.mdi_queue.front().map(|p| p.len()) {
+                                if guard.in_flight_bytes() + front_len <= GRBL_RX_BUFFER_LIMIT
+                                    || guard.in_flight_lengths.is_empty()
+                                {
+                                    let pkt = guard.mdi_queue.pop_front().unwrap();
+                                    guard.in_flight_lengths.push_back(pkt.len());
+                                    to_write.extend_from_slice(&pkt);
+                                } else {
+                                    break;
+                                }
+                            }
+
+                            // 3. Fill GRBL's 128-byte RX character-counting buffer so its 16-block
+                            // motion lookahead planner stays saturated during high-density 3D carving!
+                            while guard.streaming
                                 && !guard.paused
-                                && !guard.waiting_ack
                                 && guard.stream_index < guard.stream_lines.len()
                             {
-                                let next_line = guard.stream_lines[guard.stream_index].clone();
-                                guard.stream_index += 1;
-                                guard.waiting_ack = true;
-                                to_write.push(format!("{next_line}\n").into_bytes());
-                            } else if guard.streaming
-                                && !guard.waiting_ack
+                                let line_len = guard.stream_lines[guard.stream_index].len() + 1;
+                                if guard.in_flight_bytes() + line_len <= GRBL_RX_BUFFER_LIMIT
+                                    || guard.in_flight_lengths.is_empty()
+                                {
+                                    let next_line = &guard.stream_lines[guard.stream_index];
+                                    to_write.extend_from_slice(next_line.as_bytes());
+                                    to_write.push(b'\n');
+                                    guard.stream_index += 1;
+                                    guard.in_flight_lengths.push_back(line_len);
+                                } else {
+                                    break;
+                                }
+                            }
+
+                            if guard.streaming
                                 && guard.stream_index >= guard.stream_lines.len()
+                                && guard.in_flight_lengths.is_empty()
                             {
                                 guard.streaming = false;
                                 guard.push_log("Job streaming complete.".to_string());
@@ -376,15 +447,16 @@ pub fn connect_serial_ipc(port: String, baud: u32) -> Result<(), String> {
                     break;
                 }
 
-                if last_poll.elapsed() >= Duration::from_millis(220) {
-                    to_write.push(b"?".to_vec());
-                    last_poll = Instant::now();
-                }
-
-                for pkt in to_write {
+                if !to_write.is_empty() {
                     let mut written: u32 = 0;
                     unsafe {
-                        WriteFile(h, pkt.as_ptr(), pkt.len() as u32, &mut written, null_mut());
+                        WriteFile(
+                            h,
+                            to_write.as_ptr(),
+                            to_write.len() as u32,
+                            &mut written,
+                            null_mut(),
+                        );
                     }
                 }
 
@@ -401,7 +473,7 @@ pub fn connect_serial_ipc(port: String, baud: u32) -> Result<(), String> {
                         }
                     }
                 } else {
-                    std::thread::sleep(Duration::from_millis(12));
+                    std::thread::sleep(Duration::from_millis(if is_streaming_now { 1 } else { 8 }));
                 }
             }
 
@@ -437,7 +509,7 @@ pub fn send_serial_line_ipc(line: String) -> Result<(), String> {
     let clean = line.trim();
     if !clean.is_empty() {
         guard.push_log(format!(">> {clean}"));
-        guard.tx_queue.push_back(format!("{clean}\n").into_bytes());
+        guard.mdi_queue.push_back(format!("{clean}\n").into_bytes());
     }
     Ok(())
 }
@@ -455,10 +527,11 @@ pub fn send_realtime_byte_ipc(byte: u8) -> Result<(), String> {
         guard.paused = false;
     } else if byte == 0x18 {
         guard.streaming = false;
-        guard.waiting_ack = false;
+        guard.in_flight_lengths.clear();
+        guard.mdi_queue.clear();
         guard.paused = false;
     }
-    guard.tx_queue.push_back(vec![byte]);
+    guard.rt_queue.push_back(byte);
     Ok(())
 }
 
@@ -471,19 +544,41 @@ pub fn start_gcode_stream_ipc(lines: Vec<String>) -> Result<(), String> {
     }
     let filtered: Vec<String> = lines
         .into_iter()
-        .map(|l| l.trim().to_string())
-        .filter(|l| !l.is_empty() && !l.starts_with('(') && !l.starts_with(';'))
+        .map(|l| {
+            // Strip inline comments and whitespace so every byte in the 128B GRBL RX buffer counts for motion!
+            let no_paren = strip_paren_comments(&l);
+            let no_semi = no_paren.split(';').next().unwrap_or("").trim();
+            no_semi.to_string()
+        })
+        .filter(|l| !l.is_empty())
         .collect();
     if filtered.is_empty() {
         return Err("No G-code lines to stream".to_string());
     }
-    guard.push_log(format!("Starting job ({} lines)...", filtered.len()));
+    guard.push_log(format!(
+        "Starting job ({} motion lines, 128B character-counting lookahead)...",
+        filtered.len()
+    ));
     guard.stream_lines = filtered;
     guard.stream_index = 0;
-    guard.waiting_ack = false;
     guard.paused = false;
     guard.streaming = true;
     Ok(())
+}
+
+fn strip_paren_comments(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut depth = 0usize;
+    for ch in s.chars() {
+        if ch == '(' {
+            depth += 1;
+        } else if ch == ')' {
+            depth = depth.saturating_sub(1);
+        } else if depth == 0 {
+            out.push(ch);
+        }
+    }
+    out
 }
 
 #[tauri::command]
@@ -491,9 +586,11 @@ pub fn stop_gcode_stream_ipc() -> Result<(), String> {
     let arc = state_arc();
     let mut guard = arc.lock().map_err(|e| e.to_string())?;
     guard.streaming = false;
-    guard.waiting_ack = false;
+    guard.in_flight_lengths.clear();
+    guard.mdi_queue.clear();
     guard.paused = false;
-    guard.tx_queue.push_back(vec![b'!', 0x18]);
+    guard.rt_queue.push_back(b'!');
+    guard.rt_queue.push_back(0x18);
     guard.push_log("Job aborted (Feed Hold + Soft Reset).".to_string());
     Ok(())
 }

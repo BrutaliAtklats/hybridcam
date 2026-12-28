@@ -15,6 +15,7 @@ import {
   LumberThicknessQuarter,
   optimizeCutList,
 } from "./cutlistEngine";
+import { usePersistedWoodworkingState } from "./woodworkingStorage";
 import { WoodworkingSendPayload } from "./woodworkingTypes";
 
 export interface ImportedCutListSeed {
@@ -49,11 +50,11 @@ function triggerTextDownload(filename: string, content: string, mime: string) {
 }
 
 export const CutListPage: React.FC<CutListPageProps> = ({ importedSeed, onSendPayload }) => {
-  const [mode, setMode] = useState<"sheets" | "lumber">("sheets");
-  const [cfg, setCfg] = useState<CutListSheetConfig>(DEFAULT_CUTLIST_CONFIG);
-  const [items, setItems] = useState<CutListItem[]>(DEFAULT_CUTLIST_ITEMS);
-  const [lumberItems, setLumberItems] = useState<LumberPartItem[]>(DEFAULT_LUMBER_ITEMS);
-  const [lumberWastePct, setLumberWastePct] = useState(25);
+  const [mode, setMode] = usePersistedWoodworkingState<"sheets" | "lumber">("cutlist.mode", "sheets");
+  const [cfg, setCfg] = usePersistedWoodworkingState<CutListSheetConfig>("cutlist.cfg", DEFAULT_CUTLIST_CONFIG);
+  const [items, setItems] = usePersistedWoodworkingState<CutListItem[]>("cutlist.items", DEFAULT_CUTLIST_ITEMS);
+  const [lumberItems, setLumberItems] = usePersistedWoodworkingState<LumberPartItem[]>("cutlist.lumberItems", DEFAULT_LUMBER_ITEMS);
+  const [lumberWastePct, setLumberWastePct] = usePersistedWoodworkingState<number>("cutlist.lumberWastePct", 25);
   const [activeSheetIdx, setActiveSheetIdx] = useState(0);
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });

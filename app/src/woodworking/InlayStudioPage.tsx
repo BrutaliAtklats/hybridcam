@@ -10,6 +10,7 @@ import {
   resolveInlayArtworkShapes,
   WOOD_SPECIES,
 } from "./inlayEngine";
+import { usePersistedWoodworkingState } from "./woodworkingStorage";
 import { WoodworkingSendPayload } from "./woodworkingTypes";
 
 interface InlayStudioPageProps {
@@ -25,18 +26,18 @@ export const InlayStudioPage: React.FC<InlayStudioPageProps> = ({
   onImportShapes,
   onSendPayload,
 }) => {
-  const [cfg, setCfg] = useState<InlayConfig>(() => ({
+  const [cfg, setCfg] = usePersistedWoodworkingState<InlayConfig>("inlay.cfg", () => ({
     ...DEFAULT_INLAY_CONFIG,
     ...(incomingSketchesSeq > 0 ? { artSource: "sketches" as const } : {}),
   }));
-  const lastSeqRef = useRef<number>(incomingSketchesSeq);
+  const lastSeqRef = useRef<number>(0);
   useEffect(() => {
     if (incomingSketchesSeq > 0 && incomingSketchesSeq !== lastSeqRef.current) {
       lastSeqRef.current = incomingSketchesSeq;
       setCfg((c) => ({ ...c, artSource: "sketches" }));
     }
   }, [incomingSketchesSeq]);
-  const [previewTab, setPreviewTab] = useState<"assembled" | "male">("assembled");
+  const [previewTab, setPreviewTab] = usePersistedWoodworkingState<"assembled" | "male">("inlay.previewTab", "assembled");
   // Interactive dry-fit cutaway slider: 0 = fully seated, 1 = lifted above pocket to inspect taper
   const [cutawayLift, setCutawayLift] = useState(0);
   const patch = (p: Partial<InlayConfig>) => setCfg((c) => ({ ...c, ...p }));

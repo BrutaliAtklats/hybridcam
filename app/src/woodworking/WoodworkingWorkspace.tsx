@@ -14,6 +14,7 @@ import {
   WoodworkingSendPayload,
   WoodworkingSubTab,
 } from "./woodworkingTypes";
+import { usePersistedWoodworkingState } from "./woodworkingStorage";
 
 interface WoodworkingWorkspaceProps {
   job: JobConfig;
@@ -43,7 +44,7 @@ export const WoodworkingWorkspace: React.FC<WoodworkingWorkspaceProps> = ({
   onSendPayload,
   onApplyFeedsToOps,
 }) => {
-  const [subTab, setSubTab] = useState<WoodworkingSubTab>("plywood");
+  const [subTab, setSubTab] = usePersistedWoodworkingState<WoodworkingSubTab>("subTab", "plywood");
   const [cutListSeed, setCutListSeed] = useState<ImportedCutListSeed | null>(null);
   const [templateSource, setTemplateSource] = useState<{ seq: number; preset: "activeSketches" | "activeSolids" } | null>(null);
   const [inlaySketchesSeq, setInlaySketchesSeq] = useState<number>(0);

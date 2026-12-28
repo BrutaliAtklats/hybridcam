@@ -10,7 +10,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.1"
 edition = "2021"
 
 [workspace.dependencies]
@@ -27,3 +27,9 @@ tobj = "4.0"
 dxf = "0.6"
 usvg = "0.44"
 clap = { version = "4.5", features = ["derive"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

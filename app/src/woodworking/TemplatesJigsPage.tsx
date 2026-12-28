@@ -9,6 +9,7 @@ import {
   TemplateSourcePreset,
   TemplateToolMode,
 } from "./templatesEngine";
+import { usePersistedWoodworkingState } from "./woodworkingStorage";
 import { WoodworkingSendPayload } from "./woodworkingTypes";
 
 interface TemplatesJigsPageProps {
@@ -28,7 +29,7 @@ const MODE_CARDS: Array<{ id: TemplateToolMode; title: string; subtitle: string;
 ];
 
 export const TemplatesJigsPage: React.FC<TemplatesJigsPageProps> = ({ solidModels, vectorShapes, incomingSource, onSendPayload }) => {
-  const [cfg, setCfg] = useState<TemplateJigConfig>(() => ({
+  const [cfg, setCfg] = usePersistedWoodworkingState<TemplateJigConfig>("templates.cfg", () => ({
     ...DEFAULT_TEMPLATE_CONFIG,
     ...(incomingSource ? { mode: "slicer3d" as const, sourcePreset: incomingSource.preset } : {}),
   }));
@@ -36,7 +37,7 @@ export const TemplatesJigsPage: React.FC<TemplatesJigsPageProps> = ({ solidModel
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const dragRef = useRef<{ sx: number; sy: number; px: number; py: number } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const lastIncomingSeqRef = useRef<number>(incomingSource?.seq ?? 0);
+  const lastIncomingSeqRef = useRef<number>(0);
 
   useEffect(() => {
     if (!incomingSource || incomingSource.seq === lastIncomingSeqRef.current) return;

@@ -105,7 +105,9 @@ pub fn generate_vcarve(
                     let is_ridge = (r >= r_l && r >= r_r) || (r >= r_u && r >= r_d);
                     if is_ridge {
                         let depth = (r / tan_half).min(max_z_depth);
-                        let relief_z = relief.map(|g| g.sample_mm(x, y) as f64).unwrap_or(0.0);
+                        let relief_z = relief
+                            .map(|g| g.sample_mm(x, y) as f64)
+                            .unwrap_or(wcs.offset_mm.z);
                         let target = Point3::new(x, y, relief_z - depth);
 
                         if let Some(prev) = prev_pt {

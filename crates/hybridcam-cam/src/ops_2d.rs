@@ -48,6 +48,7 @@ pub fn generate_contour_2d(
     let stepdown = cd.stepdown_mm.max(0.2);
     let total_depth = target_depth_mm.abs();
     let passes = (total_depth / stepdown).ceil().max(1.0) as usize;
+    let top_z = wcs.offset_mm.z;
 
     for poly in contours {
         if poly.points.len() < 2 {
@@ -67,6 +68,40 @@ pub fn generate_contour_2d(
             continue;
         }
 
+        let n = path_poly.points.len();
+        let seg_count = if path_poly.closed { n } else { n.saturating_sub(1) };
+        if seg_count == 0 {
+            continue;
+        }
+
+        // Precompute cumulative perimeter arc-length so holding tabs have exact `length_mm` width
+        // even on 4-point rectangles (instead of lifting an entire edge).
+        let mut cum_len = Vec::with_capacity(seg_count + 1);
+        cum_len.push(0.0_f64);
+        for i in 0..seg_count {
+            let a = path_poly.points[i];
+            let b = path_poly.points[(i + 1) % n];
+            let d = ((b.x - a.x).powi(2) + (b.y - a.y).powi(2)).sqrt();
+            cum_len.push(cum_len[i] + d);
+        }
+        let total_perim = *cum_len.last().unwrap_or(&0.0);
+
+        let tab_intervals: Vec<(f64, f64)> = if let Some(t) = tabs {
+            if t.count > 0 && total_perim > t.length_mm * 1.5 {
+                let half_w = (t.length_mm.max(1.0) * 0.5).min(total_perim / (t.count as f64 * 3.0));
+                (0..t.count)
+                    .map(|k| {
+                        let center = ((k as f64 + 0.5) / t.count as f64) * total_perim;
+                        ((center - half_w).max(0.0), (center + half_w).min(total_perim))
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            }
+        } else {
+            Vec::new()
+        };
+
         let start_xy = path_poly.points[0];
         // Safe rapid to start XY
         segments.push(MotionSegment {
@@ -78,11 +113,11 @@ pub fn generate_contour_2d(
         });
 
         for pass in 1..=passes {
-            let z = -(total_depth * (pass as f64) / (passes as f64));
+            let z = top_z - (total_depth * (pass as f64) / (passes as f64));
             let prev_z = if pass == 1 {
                 wcs.retract_z_mm
             } else {
-                -(total_depth * ((pass - 1) as f64) / (passes as f64))
+                top_z - (total_depth * ((pass - 1) as f64) / (passes as f64))
             };
 
             // Plunge
@@ -94,56 +129,94 @@ pub fn generate_contour_2d(
                 feed_mm_min: cd.plunge_rate_mm_min,
             });
 
-            let n = path_poly.points.len();
-            let seg_count = if path_poly.closed { n } else { n - 1 };
+            let tab_top_z = tabs
+                .map(|t| (z + t.height_mm.max(0.2)).min(top_z))
+                .unwrap_or(z);
+
             for i in 0..seg_count {
                 let a = path_poly.points[i];
                 let b = path_poly.points[(i + 1) % n];
+                let s0 = cum_len[i];
+                let s1 = cum_len[i + 1];
+                let seg_len = s1 - s0;
 
-                // Apply holding tab lift on final pass if tabs configured
-                let tab_z = if pass == passes {
-                    tabs.and_then(|t| {
-                        if t.count > 0 && i % (seg_count / t.count).max(1) == 0 {
-                            Some((-total_depth + t.height_mm).min(0.0))
-                        } else {
-                            None
+                if pass == passes && !tab_intervals.is_empty() && seg_len > 1e-6 && tab_top_z > z + 1e-4 {
+                    // Collect any tab intervals overlapping [s0, s1]
+                    let mut overlaps: Vec<(f64, f64)> = tab_intervals
+                        .iter()
+                        .filter_map(|&(ts, te)| {
+                            let os = ts.max(s0);
+                            let oe = te.min(s1);
+                            if oe > os + 1e-4 {
+                                Some(((os - s0) / seg_len, (oe - s0) / seg_len))
+                            } else {
+                                None
+                            }
+                        })
+                        .collect();
+                    overlaps.sort_by(|u, v| u.0.partial_cmp(&v.0).unwrap_or(std::cmp::Ordering::Equal));
+
+                    if !overlaps.is_empty() {
+                        let lerp_pt = |f: f64| Point2::new(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f);
+                        let mut cur_f = 0.0_f64;
+                        for (f_start, f_end) in overlaps {
+                            if f_start > cur_f + 1e-5 {
+                                let p_from = lerp_pt(cur_f);
+                                let p_to = lerp_pt(f_start);
+                                segments.push(MotionSegment {
+                                    kind: MotionKind::Linear,
+                                    start: Point3::new(p_from.x, p_from.y, z),
+                                    end: Point3::new(p_to.x, p_to.y, z),
+                                    arc_center_xy: None,
+                                    feed_mm_min: cd.feed_rate_mm_min,
+                                });
+                            }
+                            let p_ts = lerp_pt(f_start);
+                            let p_te = lerp_pt(f_end);
+                            segments.push(MotionSegment {
+                                kind: MotionKind::Linear,
+                                start: Point3::new(p_ts.x, p_ts.y, z),
+                                end: Point3::new(p_ts.x, p_ts.y, tab_top_z),
+                                arc_center_xy: None,
+                                feed_mm_min: cd.plunge_rate_mm_min,
+                            });
+                            segments.push(MotionSegment {
+                                kind: MotionKind::Linear,
+                                start: Point3::new(p_ts.x, p_ts.y, tab_top_z),
+                                end: Point3::new(p_te.x, p_te.y, tab_top_z),
+                                arc_center_xy: None,
+                                feed_mm_min: cd.feed_rate_mm_min,
+                            });
+                            segments.push(MotionSegment {
+                                kind: MotionKind::Linear,
+                                start: Point3::new(p_te.x, p_te.y, tab_top_z),
+                                end: Point3::new(p_te.x, p_te.y, z),
+                                arc_center_xy: None,
+                                feed_mm_min: cd.plunge_rate_mm_min,
+                            });
+                            cur_f = f_end;
                         }
-                    })
-                } else {
-                    None
-                };
-
-                if let Some(tz) = tab_z {
-                    segments.push(MotionSegment {
-                        kind: MotionKind::Linear,
-                        start: Point3::new(a.x, a.y, z),
-                        end: Point3::new(a.x, a.y, tz),
-                        arc_center_xy: None,
-                        feed_mm_min: cd.plunge_rate_mm_min,
-                    });
-                    segments.push(MotionSegment {
-                        kind: MotionKind::Linear,
-                        start: Point3::new(a.x, a.y, tz),
-                        end: Point3::new(b.x, b.y, tz),
-                        arc_center_xy: None,
-                        feed_mm_min: cd.feed_rate_mm_min,
-                    });
-                    segments.push(MotionSegment {
-                        kind: MotionKind::Linear,
-                        start: Point3::new(b.x, b.y, tz),
-                        end: Point3::new(b.x, b.y, z),
-                        arc_center_xy: None,
-                        feed_mm_min: cd.plunge_rate_mm_min,
-                    });
-                } else {
-                    segments.push(MotionSegment {
-                        kind: MotionKind::Linear,
-                        start: Point3::new(a.x, a.y, z),
-                        end: Point3::new(b.x, b.y, z),
-                        arc_center_xy: None,
-                        feed_mm_min: cd.feed_rate_mm_min,
-                    });
+                        if cur_f < 1.0 - 1e-5 {
+                            let p_from = lerp_pt(cur_f);
+                            segments.push(MotionSegment {
+                                kind: MotionKind::Linear,
+                                start: Point3::new(p_from.x, p_from.y, z),
+                                end: Point3::new(b.x, b.y, z),
+                                arc_center_xy: None,
+                                feed_mm_min: cd.feed_rate_mm_min,
+                            });
+                        }
+                        continue;
+                    }
                 }
+
+                segments.push(MotionSegment {
+                    kind: MotionKind::Linear,
+                    start: Point3::new(a.x, a.y, z),
+                    end: Point3::new(b.x, b.y, z),
+                    arc_center_xy: None,
+                    feed_mm_min: cd.feed_rate_mm_min,
+                });
             }
         }
 
@@ -155,7 +228,7 @@ pub fn generate_contour_2d(
         };
         segments.push(MotionSegment {
             kind: MotionKind::Rapid,
-            start: Point3::new(last_xy.x, last_xy.y, -total_depth),
+            start: Point3::new(last_xy.x, last_xy.y, top_z - total_depth),
             end: Point3::new(last_xy.x, last_xy.y, wcs.clearance_z_mm),
             arc_center_xy: None,
             feed_mm_min: 0.0,
@@ -226,6 +299,7 @@ pub fn generate_drill(
     let mut segments = Vec::new();
     let total = target_depth_mm.abs();
     let peck = peck_depth_mm.max(0.5);
+    let top_z = wcs.offset_mm.z;
 
     for &c in centers {
         segments.push(MotionSegment {
@@ -239,16 +313,17 @@ pub fn generate_drill(
         let mut z_curr = 0.0;
         while z_curr < total {
             let next_z = (z_curr + peck).min(total);
+            let cut_z = top_z - next_z;
             segments.push(MotionSegment {
                 kind: MotionKind::Linear,
                 start: Point3::new(c.x, c.y, wcs.retract_z_mm),
-                end: Point3::new(c.x, c.y, -next_z),
+                end: Point3::new(c.x, c.y, cut_z),
                 arc_center_xy: None,
                 feed_mm_min: cd.plunge_rate_mm_min,
             });
             segments.push(MotionSegment {
                 kind: MotionKind::Rapid,
-                start: Point3::new(c.x, c.y, -next_z),
+                start: Point3::new(c.x, c.y, cut_z),
                 end: Point3::new(c.x, c.y, wcs.retract_z_mm),
                 arc_center_xy: None,
                 feed_mm_min: 0.0,

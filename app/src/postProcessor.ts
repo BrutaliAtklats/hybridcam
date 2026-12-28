@@ -32,7 +32,9 @@ export interface PostContext {
 }
 
 function expandTokens(tpl: string, ctx: PostContext): string[] {
-  const unitCode = ctx.units === "mm" ? "G21" : "G20";
+  const isInch = ctx.units === "in" || ctx.units === "inch";
+  const unitCode = isInch ? "G20" : "G21";
+  const scaledSafeZ = isInch ? (ctx.safeZ / 25.4).toFixed(4) : ctx.safeZ.toFixed(3);
   return tpl
     .split(/\r?\n/)
     .map((l) =>
@@ -40,7 +42,7 @@ function expandTokens(tpl: string, ctx: PostContext): string[] {
         .replace(/\{PROGRAM\}/g, ctx.programName)
         .replace(/\{TOOL\}/g, ctx.toolLabel)
         .replace(/\{RPM\}/g, String(Math.round(ctx.rpm)))
-        .replace(/\{SAFE_Z\}/g, ctx.safeZ.toFixed(3))
+        .replace(/\{SAFE_Z\}/g, scaledSafeZ)
         .replace(/\{UNITS\}/g, unitCode)
         .trim()
     )

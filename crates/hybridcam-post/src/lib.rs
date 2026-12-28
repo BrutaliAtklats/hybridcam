@@ -107,7 +107,13 @@ pub fn post_process(toolpaths: &[Toolpath], config: &PostConfig) -> String {
                     let (i, j) = seg.arc_center_xy.unwrap_or((0.0, 0.0));
                     let iu = config.units.from_mm(i);
                     let ju = config.units.from_mm(j);
-                    let _ = writeln!(out, "{g} X{x:.3} Y{y:.3} I{iu:.3} J{ju:.3}");
+                    let feed = config.units.from_mm(seg.feed_mm_min);
+                    if last_feed.map(|f| (f - feed).abs() > 0.5).unwrap_or(true) {
+                        let _ = writeln!(out, "{g} X{x:.3} Y{y:.3} Z{z:.3} I{iu:.3} J{ju:.3} F{feed:.1}");
+                        last_feed = Some(feed);
+                    } else {
+                        let _ = writeln!(out, "{g} X{x:.3} Y{y:.3} Z{z:.3} I{iu:.3} J{ju:.3}");
+                    }
                 }
             }
         }
@@ -177,5 +183,33 @@ mod tests {
         assert!(gcode.starts_with("; HybridCAM_Job"));
         assert!(!gcode.contains("M30"));
         assert!(gcode.contains("G0 X5.000 Y5.000 Z5.000 F3000"));
+    }
+
+    #[test]
+    fn test_inches_g20_coordinate_and_feed_scaling() {
+        let tp = Toolpath {
+            operation_id: Uuid::new_v4(),
+            tool_number: 1,
+            spindle_rpm: 18000,
+            segments: vec![MotionSegment {
+                kind: MotionKind::Linear,
+                start: Point3::new(0.0, 0.0, 0.0),
+                end: Point3::new(25.4, 50.8, -6.35),
+                arc_center_xy: None,
+                feed_mm_min: 2540.0,
+            }],
+            estimated_time_sec: 1.0,
+            total_cut_distance_mm: 25.4,
+            warnings: vec![],
+        };
+        let cfg = PostConfig {
+            units: Units::Inches,
+            safe_z_mm: 25.4,
+            ..PostConfig::default()
+        };
+        let gcode = post_process(&[tp], &cfg);
+        assert!(gcode.contains("G20"));
+        assert!(gcode.contains("G0 Z1.000"));
+        assert!(gcode.contains("G1 X1.000 Y2.000 Z-0.250 F100.0"));
     }
 }

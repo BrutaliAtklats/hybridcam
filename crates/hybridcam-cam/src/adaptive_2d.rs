@@ -65,8 +65,9 @@ pub fn generate_adaptive_2d(
         y += optimal_load * 1.6;
     }
 
+    let top_z = wcs.offset_mm.z;
     for pass in 1..=passes {
-        let z = -(total_depth * (pass as f64) / (passes as f64));
+        let z = top_z - (total_depth * (pass as f64) / (passes as f64));
         let mut prev_end: Option<Point3> = None;
         for (line_idx, line) in scan_lines.iter().enumerate() {
             let mut pts_ordered = line.clone();
@@ -196,8 +197,9 @@ pub fn generate_adaptive_offset_2d(
     let max_hx = (bbox.width() * 0.5 - r).max(0.0);
     let max_hy = (bbox.height() * 0.5 - r).max(0.0);
 
+    let top_z = wcs.offset_mm.z;
     for pass in 1..=passes {
-        let z = -(total_depth * (pass as f64) / (passes as f64));
+        let z = top_z - (total_depth * (pass as f64) / (passes as f64));
         let mut inset = 0.0_f64;
         let max_inset = max_hx.min(max_hy);
         let mut first_in_pass = true;
@@ -237,28 +239,28 @@ pub fn generate_adaptive_offset_2d(
                 });
             }
 
-            // Bottom edge + BR corner arc
+            // Bottom edge + BR corner arc (incremental I, J from start p1)
             let p1 = Point3::new(x1 - cr, y0, z);
             let p2 = Point3::new(x1, y0 + cr, z);
             segments.push(MotionSegment { kind: MotionKind::Linear, start: p_start, end: p1, arc_center_xy: None, feed_mm_min: cd.feed_rate_mm_min });
-            segments.push(MotionSegment { kind: MotionKind::ArcCCW, start: p1, end: p2, arc_center_xy: Some((x1 - cr, y0 + cr)), feed_mm_min: cd.feed_rate_mm_min });
+            segments.push(MotionSegment { kind: MotionKind::ArcCCW, start: p1, end: p2, arc_center_xy: Some((0.0, cr)), feed_mm_min: cd.feed_rate_mm_min });
 
-            // Right edge + TR corner arc
+            // Right edge + TR corner arc (incremental I, J from start p3)
             let p3 = Point3::new(x1, y1 - cr, z);
             let p4 = Point3::new(x1 - cr, y1, z);
             segments.push(MotionSegment { kind: MotionKind::Linear, start: p2, end: p3, arc_center_xy: None, feed_mm_min: cd.feed_rate_mm_min });
-            segments.push(MotionSegment { kind: MotionKind::ArcCCW, start: p3, end: p4, arc_center_xy: Some((x1 - cr, y1 - cr)), feed_mm_min: cd.feed_rate_mm_min });
+            segments.push(MotionSegment { kind: MotionKind::ArcCCW, start: p3, end: p4, arc_center_xy: Some((-cr, 0.0)), feed_mm_min: cd.feed_rate_mm_min });
 
-            // Top edge + TL corner arc
+            // Top edge + TL corner arc (incremental I, J from start p5)
             let p5 = Point3::new(x0 + cr, y1, z);
             let p6 = Point3::new(x0, y1 - cr, z);
             segments.push(MotionSegment { kind: MotionKind::Linear, start: p4, end: p5, arc_center_xy: None, feed_mm_min: cd.feed_rate_mm_min });
-            segments.push(MotionSegment { kind: MotionKind::ArcCCW, start: p5, end: p6, arc_center_xy: Some((x0 + cr, y1 - cr)), feed_mm_min: cd.feed_rate_mm_min });
+            segments.push(MotionSegment { kind: MotionKind::ArcCCW, start: p5, end: p6, arc_center_xy: Some((0.0, -cr)), feed_mm_min: cd.feed_rate_mm_min });
 
-            // Left edge + BL corner arc
+            // Left edge + BL corner arc (incremental I, J from start p7)
             let p7 = Point3::new(x0, y0 + cr, z);
             segments.push(MotionSegment { kind: MotionKind::Linear, start: p6, end: p7, arc_center_xy: None, feed_mm_min: cd.feed_rate_mm_min });
-            segments.push(MotionSegment { kind: MotionKind::ArcCCW, start: p7, end: p_start, arc_center_xy: Some((x0 + cr, y0 + cr)), feed_mm_min: cd.feed_rate_mm_min });
+            segments.push(MotionSegment { kind: MotionKind::ArcCCW, start: p7, end: p_start, arc_center_xy: Some((cr, 0.0)), feed_mm_min: cd.feed_rate_mm_min });
 
             inset += optimal_load;
         }

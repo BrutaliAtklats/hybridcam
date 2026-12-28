@@ -121,6 +121,9 @@ export const MACHINE_PRESETS: Array<{ id: string; label: string; profile: Partia
  */
 export function applyMachineProfileToGcode(gcode: string, profile: MachineProfile): string {
   if (!gcode) return gcode;
+  const isInch = /\bG20\b/i.test(gcode) && !/\bG21\b/i.test(gcode);
+  const unitScale = isInch ? 1 / 25.4 : 1;
+  const dec = isInch ? 4 : 2;
   const lines = gcode.split(/\r?\n/);
   const out: string[] = [];
   let insertedStartExtras = false;
@@ -149,7 +152,9 @@ export function applyMachineProfileToGcode(gcode: string, profile: MachineProfil
         out.push("M9 ( Dust / Coolant OFF )");
       }
       if (profile.parkAtEnd) {
-        out.push(`G0 X${profile.parkXMm.toFixed(2)} Y${profile.parkYMm.toFixed(2)} ( Park )`);
+        const px = (profile.parkXMm * unitScale).toFixed(dec);
+        const py = (profile.parkYMm * unitScale).toFixed(dec);
+        out.push(`G0 X${px} Y${py} ( Park )`);
       }
       out.push(line);
       continue;
@@ -163,8 +168,9 @@ export function applyMachineProfileToGcode(gcode: string, profile: MachineProfil
               return `S${Math.round(clamped)}`;
             })
             .replace(/\bF(\d+(?:\.\d+)?)/gi, (_, v: string) => {
-              const clamped = Math.min(profile.maxFeedMmMin, parseFloat(v));
-              return `F${Math.round(clamped)}`;
+              const maxFeedUnits = profile.maxFeedMmMin * unitScale;
+              const clamped = Math.min(maxFeedUnits, parseFloat(v));
+              return `F${isInch ? clamped.toFixed(1) : Math.round(clamped)}`;
             })
         : line
     );
@@ -175,10 +181,15 @@ export function applyMachineProfileToGcode(gcode: string, profile: MachineProfil
 
 /**
  * Shifts X and Y coordinates in generated G-code by (oxMm, oyMm) to match
- * the user's selected 5-dot XY Datum Position (preserving comments and relative I/J arcs).
+ * the user's selected 5-dot XY Datum Position (preserving comments, G20/G21 units, and relative I/J arcs).
  */
 export function shiftGcodeXyOrigin(gcode: string, oxMm: number, oyMm: number): string {
   if (!gcode || (Math.abs(oxMm) < 1e-6 && Math.abs(oyMm) < 1e-6)) return gcode;
+  const isInch = /\bG20\b/i.test(gcode) && !/\bG21\b/i.test(gcode);
+  const scale = isInch ? 1 / 25.4 : 1;
+  const dec = isInch ? 4 : 3;
+  const ox = oxMm * scale;
+  const oy = oyMm * scale;
   return gcode
     .split(/\r?\n/)
     .map((line) => {
@@ -188,8 +199,8 @@ export function shiftGcodeXyOrigin(gcode: string, oxMm: number, oyMm: number): s
       const codePart = commentIdx >= 0 ? line.slice(0, commentIdx) : line;
       const commentPart = commentIdx >= 0 ? line.slice(commentIdx) : "";
       const shifted = codePart
-        .replace(/X(-?\d+(?:\.\d+)?)/gi, (_, num: string) => `X${(parseFloat(num) + oxMm).toFixed(3)}`)
-        .replace(/Y(-?\d+(?:\.\d+)?)/gi, (_, num: string) => `Y${(parseFloat(num) + oyMm).toFixed(3)}`);
+        .replace(/X(-?\d+(?:\.\d+)?)/gi, (_, num: string) => `X${(parseFloat(num) + ox).toFixed(dec)}`)
+        .replace(/Y(-?\d+(?:\.\d+)?)/gi, (_, num: string) => `Y${(parseFloat(num) + oy).toFixed(dec)}`);
       return shifted + commentPart;
     })
     .join("\n");

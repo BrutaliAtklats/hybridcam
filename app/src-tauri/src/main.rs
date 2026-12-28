@@ -9,10 +9,10 @@ use hybridcam_cam::ops_3d::{
     generate_relief_steep_shallow_3d,
 };
 use hybridcam_cam::photovcarve::{generate_photovcarve, PhotoCarvePattern};
-use hybridcam_cam::tools::{default_tool_library, Tool};
+use hybridcam_cam::tools::{default_tool_library, CuttingData, FluteStyle, Tool, ToolGeometry};
 use hybridcam_cam::vcarve::generate_vcarve;
 use hybridcam_cam::{MaterialPreset, Toolpath};
-use hybridcam_geom::{Point2, Point3, Polyline2, Rect2, WorkCoordinateSystem, WcsOriginPreset};
+use hybridcam_geom::{Point2, Point3, Polyline2, Rect2, Units, WorkCoordinateSystem, WcsOriginPreset};
 use hybridcam_post::{post_process, PostConfig, PostDialect};
 use hybridcam_relief::ReliefGrid;
 use hybridcam_sim::{CollisionEvent, DexelStock, SimulationReport};
@@ -29,15 +29,35 @@ fn force_close_window_ipc(window: tauri::Window) {
     let _ = window.destroy();
 }
 
+#[derive(Debug, Clone, Deserialize)]
+struct CustomToolSpec {
+    name: Option<String>,
+    category: String,
+    diameter_mm: f64,
+    v_angle_deg: Option<f64>,
+    rpm: Option<u32>,
+    feed_mm_min: Option<f64>,
+    plunge_mm_min: Option<f64>,
+    stepdown_mm: Option<f64>,
+    stepover_fraction: Option<f64>,
+}
+
 #[derive(Debug, Deserialize)]
 struct ComputeOpRequest {
     strategy: String,
     material: MaterialPreset,
     tool_number: u32,
+    custom_tool: Option<CustomToolSpec>,
     rpm_override: Option<u32>,
     feed_override: Option<f64>,
+    plunge_override: Option<f64>,
     stepdown_override: Option<f64>,
     stepover_fraction_override: Option<f64>,
+    tabs_enabled: Option<bool>,
+    tab_count: Option<usize>,
+    tab_length_mm: Option<f64>,
+    tab_height_mm: Option<f64>,
+    contour_side: Option<String>,
     width_mm: f64,
     depth_mm: f64,
     thickness_mm: f64,
@@ -64,6 +84,7 @@ struct ComputeOpResponse {
 struct SimOpItem {
     toolpath: Toolpath,
     tool_number: u32,
+    custom_tool: Option<CustomToolSpec>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -76,10 +97,101 @@ struct SimulateStackRequest {
     operations: Vec<SimOpItem>,
 }
 
+fn build_tool_from_custom_spec(number: u32, spec: &CustomToolSpec, material: MaterialPreset) -> Tool {
+    let d = spec.diameter_mm.max(0.1);
+    let angle = spec.v_angle_deg.unwrap_or_else(|| {
+        if let Some(name) = &spec.name {
+            for deg in [120.0_f64, 90.0, 60.0, 45.0, 30.0, 20.0, 15.0] {
+                if name.contains(&format!("{}°", deg as u32)) {
+                    return deg;
+                }
+            }
+        }
+        60.0
+    });
+    let flute_len = (d * 3.5).clamp(12.0, 45.0);
+    let geometry = match spec.category.as_str() {
+        "Ballnose" => ToolGeometry::Ballnose {
+            diameter_mm: d,
+            flute_length_mm: flute_len,
+            flute_count: 2,
+        },
+        "Tapered" => ToolGeometry::TaperedBallnose {
+            tip_radius_mm: (d * 0.5).max(0.1),
+            half_angle_deg: 4.5,
+            shank_diameter_mm: 6.35_f64.max(d),
+            flute_length_mm: 25.0,
+            flute_count: 2,
+        },
+        "V-Bit" => ToolGeometry::VBit {
+            diameter_mm: d.max(3.175),
+            included_angle_deg: angle.clamp(10.0, 150.0),
+            tip_flat_mm: 0.1,
+            flute_length_mm: flute_len,
+            flute_count: 2,
+        },
+        "Engraving" => ToolGeometry::Engraving {
+            shank_diameter_mm: 3.175_f64.max(d),
+            included_angle_deg: angle.clamp(10.0, 120.0),
+            tip_flat_mm: d.clamp(0.05, 1.5),
+            flute_length_mm: 16.0,
+        },
+        "Surfacing" => ToolGeometry::Surfacing {
+            diameter_mm: d,
+            flute_length_mm: 12.0,
+            flute_count: 3,
+        },
+        "O-Flute" => ToolGeometry::FlatEndmill {
+            diameter_mm: d,
+            flute_length_mm: flute_len,
+            flute_count: 1,
+            flute_style: FluteStyle::OFlute,
+        },
+        _ => ToolGeometry::FlatEndmill {
+            diameter_mm: d,
+            flute_length_mm: flute_len,
+            flute_count: 2,
+            flute_style: FluteStyle::Upcut,
+        },
+    };
+
+    let feed = spec.feed_mm_min.unwrap_or(1800.0).max(50.0);
+    let plunge = spec.plunge_mm_min.unwrap_or(feed * 0.35).max(30.0);
+    let cd = CuttingData {
+        material,
+        spindle_rpm: spec.rpm.unwrap_or(18000),
+        feed_rate_mm_min: feed,
+        plunge_rate_mm_min: plunge,
+        ramp_rate_mm_min: ((feed + plunge) * 0.5).max(plunge),
+        stepdown_mm: spec.stepdown_mm.unwrap_or((d * 0.5).clamp(0.25, 6.0)),
+        stepover_fraction: spec.stepover_fraction.unwrap_or(0.4).clamp(0.02, 0.95),
+        adaptive_optimal_load_fraction: 0.25,
+        climb_milling: true,
+    };
+
+    Tool {
+        id: Uuid::new_v4(),
+        number,
+        name: spec
+            .name
+            .clone()
+            .unwrap_or_else(|| format!("Custom T{} ({:.2} mm)", number, d)),
+        geometry,
+        overall_length_mm: 50.0,
+        holder: Vec::new(),
+        presets: vec![cd],
+    }
+}
+
 fn find_tool_with_overrides(req: &ComputeOpRequest) -> Tool {
     let mut tool = default_tool_library()
         .into_iter()
         .find(|t| t.number == req.tool_number)
+        .or_else(|| {
+            req.custom_tool
+                .as_ref()
+                .map(|spec| build_tool_from_custom_spec(req.tool_number, spec, req.material))
+        })
         .unwrap_or_else(|| default_tool_library().remove(0));
 
     for preset in &mut tool.presets {
@@ -89,6 +201,10 @@ fn find_tool_with_overrides(req: &ComputeOpRequest) -> Tool {
             }
             if let Some(feed) = req.feed_override {
                 preset.feed_rate_mm_min = feed;
+            }
+            if let Some(plunge) = req.plunge_override {
+                preset.plunge_rate_mm_min = plunge;
+                preset.ramp_rate_mm_min = ((preset.feed_rate_mm_min + plunge) * 0.5).max(plunge);
             }
             if let Some(sd) = req.stepdown_override {
                 preset.stepdown_mm = sd;
@@ -156,29 +272,44 @@ fn compute_operation_sync(req: ComputeOpRequest) -> Result<ComputeOpResponse, St
         closed: true,
     };
 
+    let full_w = req.relief_w.max(2);
+    let full_h = req.relief_h.max(2);
     let full_relief_grid = ReliefGrid {
-        width_px: req.relief_w.max(2),
-        height_px: req.relief_h.max(2),
+        width_px: full_w,
+        height_px: full_h,
         bounds_mm: stock_bounds,
         heights: req.relief_heights_mm,
     };
 
-    // Resample relief grid strictly over `active_bounds` so 3D rough/finish only machines inside the picture
-    let sub_w = 320_u32;
-    let sub_h = 320_u32;
-    let mut sub_heights = Vec::with_capacity((sub_w * sub_h) as usize);
-    for py in 0..sub_h {
-        let y = active_bounds.min_y + (py as f64 / (sub_h - 1) as f64) * active_bounds.height();
-        for px in 0..sub_w {
-            let x = active_bounds.min_x + (px as f64 / (sub_w - 1) as f64) * active_bounds.width();
-            sub_heights.push(full_relief_grid.sample_mm(x, y));
+    // Preserve full relief detail (up to 1536x1536 Master 6K) instead of downsampling to 320x320.
+    // When active_bounds covers the full stock, reuse full_relief_grid directly with zero resampling!
+    let is_full_stock = (active_bounds.min_x - stock_bounds.min_x).abs() < 1e-3
+        && (active_bounds.min_y - stock_bounds.min_y).abs() < 1e-3
+        && (active_bounds.max_x - stock_bounds.max_x).abs() < 1e-3
+        && (active_bounds.max_y - stock_bounds.max_y).abs() < 1e-3
+        && full_relief_grid.heights.len() == (full_w as usize) * (full_h as usize);
+
+    let relief_grid = if is_full_stock {
+        full_relief_grid
+    } else {
+        let frac_x = (active_bounds.width() / stock_bounds.width().max(1.0)).clamp(0.2, 1.0);
+        let frac_y = (active_bounds.height() / stock_bounds.height().max(1.0)).clamp(0.2, 1.0);
+        let sub_w = (((full_w as f64) * frac_x).round() as u32).clamp(320, 1536);
+        let sub_h = (((full_h as f64) * frac_y).round() as u32).clamp(320, 1536);
+        let mut sub_heights = Vec::with_capacity((sub_w * sub_h) as usize);
+        for py in 0..sub_h {
+            let y = active_bounds.min_y + (py as f64 / (sub_h - 1).max(1) as f64) * active_bounds.height();
+            for px in 0..sub_w {
+                let x = active_bounds.min_x + (px as f64 / (sub_w - 1).max(1) as f64) * active_bounds.width();
+                sub_heights.push(full_relief_grid.sample_mm(x, y));
+            }
         }
-    }
-    let relief_grid = ReliefGrid {
-        width_px: sub_w,
-        height_px: sub_h,
-        bounds_mm: active_bounds,
-        heights: sub_heights,
+        ReliefGrid {
+            width_px: sub_w,
+            height_px: sub_h,
+            bounds_mm: active_bounds,
+            heights: sub_heights,
+        }
     };
 
     let vector_polys: Vec<Polyline2> = req
@@ -286,20 +417,37 @@ fn compute_operation_sync(req: ComputeOpRequest) -> Result<ComputeOpResponse, St
             combined.compute_metrics();
             combined
         }
-        "Contour2D" => generate_contour_2d(
-            op_id,
-            &target_polys,
-            ContourSide::Outside,
-            req.max_cut_depth_mm,
-            Some(TabConfig {
-                count: 4,
-                length_mm: 6.0,
-                height_mm: 2.5,
-            }),
-            &tool,
-            req.material,
-            &wcs,
-        ),
+        "Contour2D" => {
+            let side = match req.contour_side.as_deref() {
+                Some("Inside") | Some("inside") => ContourSide::Inside,
+                Some("OnLine") | Some("onLine") | Some("online") => ContourSide::OnLine,
+                _ => ContourSide::Outside,
+            };
+            let tab_cfg = if req.tabs_enabled.unwrap_or(false) {
+                let count = req.tab_count.unwrap_or(4);
+                if count > 0 {
+                    Some(TabConfig {
+                        count,
+                        length_mm: req.tab_length_mm.unwrap_or(6.0).max(1.5),
+                        height_mm: req.tab_height_mm.unwrap_or(2.5).max(0.4),
+                    })
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            generate_contour_2d(
+                op_id,
+                &target_polys,
+                side,
+                req.max_cut_depth_mm,
+                tab_cfg,
+                &tool,
+                req.material,
+                &wcs,
+            )
+        }
         "VCarve" => {
             let (v_tp, _) = generate_vcarve(
                 op_id,
@@ -377,11 +525,18 @@ fn simulate_stack_sync(req: SimulateStackRequest) -> Result<SimulationReport, St
     let mut total_time_sec = 0.0;
 
     for item in &req.operations {
-        let tool = lib
-            .iter()
-            .find(|t| t.number == item.tool_number)
-            .unwrap_or(&lib[0]);
-        let mut cols = stock.simulate_toolpath(&item.toolpath, tool);
+        let custom_built = item
+            .custom_tool
+            .as_ref()
+            .map(|spec| build_tool_from_custom_spec(item.tool_number, spec, MaterialPreset::Hardwood));
+        let tool_ref: &Tool = if let Some(found) = lib.iter().find(|t| t.number == item.tool_number) {
+            found
+        } else if let Some(ref c) = custom_built {
+            c
+        } else {
+            &lib[0]
+        };
+        let mut cols = stock.simulate_toolpath(&item.toolpath, tool_ref);
         all_collisions.append(&mut cols);
         total_time_sec += item.toolpath.estimated_time_sec;
     }
@@ -402,10 +557,16 @@ async fn export_gcode_text(
     program_name: String,
     safe_z_mm: Option<f64>,
     emit_m6: Option<bool>,
+    units: Option<String>,
 ) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let parsed_units = match units.as_deref() {
+            Some("in") | Some("inch") | Some("Inches") | Some("IN") => Units::Inches,
+            _ => Units::Millimeters,
+        };
         let mut config = PostConfig {
             dialect,
+            units: parsed_units,
             program_name,
             ..PostConfig::default()
         };

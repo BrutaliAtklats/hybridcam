@@ -429,6 +429,11 @@ export const Plywood3DPreview: React.FC<Plywood3DPreviewProps> = ({
     fitRadius: number;
     center: THREE.Vector3;
     lastStructureKey: string;
+    explodedEntries: Array<{
+      group: THREE.Group;
+      basePos: [number, number, number];
+      dir: [number, number, number];
+    }>;
   } | null>(null);
 
   // Initialize Three.js WebGL context once
@@ -491,6 +496,7 @@ export const Plywood3DPreview: React.FC<Plywood3DPreviewProps> = ({
       fitRadius: 200,
       center: new THREE.Vector3(0, 0, 60),
       lastStructureKey: "",
+      explodedEntries: [],
     };
 
     let rafId = 0;
@@ -515,6 +521,14 @@ export const Plywood3DPreview: React.FC<Plywood3DPreviewProps> = ({
       cancelAnimationFrame(rafId);
       ro.disconnect();
       controls.dispose();
+      scene.traverse((obj) => {
+        if ((obj as THREE.Mesh).geometry) {
+          (obj as THREE.Mesh).geometry.dispose();
+        }
+        const m = (obj as THREE.Mesh).material;
+        if (Array.isArray(m)) m.forEach((x) => x.dispose());
+        else if (m) m.dispose();
+      });
       birchTex.dispose();
       edgeTex.dispose();
       renderer.dispose();
@@ -522,11 +536,17 @@ export const Plywood3DPreview: React.FC<Plywood3DPreviewProps> = ({
     };
   }, []);
 
-  // Rebuild real extruded 3D meshes whenever parts, builder, or explodeAmount changes
+  const isAnimatedBend =
+    (builder === "vFoldBox" && Boolean(vFoldMeta)) ||
+    (builder === "kerfBend" && Boolean(kerfMeta));
+
+  // Rebuild real extruded 3D meshes ONLY when part geometry changes (or when bending hinge angle changes),
+  // NOT on every frame of rigid Explode slider dragging!
   useEffect(() => {
     const ctx = sceneRef.current;
     if (!ctx) return;
 
+    ctx.explodedEntries = [];
     while (ctx.group.children.length > 0) {
       const child = ctx.group.children.pop()!;
       child.traverse((obj) => {
@@ -628,6 +648,11 @@ export const Plywood3DPreview: React.FC<Plywood3DPreviewProps> = ({
           "ZYX"
         );
 
+        ctx.explodedEntries.push({
+          group: partGroup,
+          basePos: [pose.posMm[0], pose.posMm[1], pose.posMm[2]],
+          dir: [dir.x, dir.y, dir.z],
+        });
         ctx.group.add(partGroup);
         bbox.expandByObject(partGroup);
       }
@@ -649,7 +674,21 @@ export const Plywood3DPreview: React.FC<Plywood3DPreviewProps> = ({
       ctx.controls.target.copy(ctr);
       ctx.controls.update();
     }
-  }, [parts, builder, thicknessMm, vFoldMeta, kerfMeta, explodeAmount]);
+  }, [parts, builder, thicknessMm, vFoldMeta, kerfMeta, isAnimatedBend ? explodeAmount : 0]);
+
+  // Fast O(N) zero-allocation transform update when dragging the Explode slider on rigid assemblies
+  useEffect(() => {
+    const ctx = sceneRef.current;
+    if (!ctx || isAnimatedBend || ctx.explodedEntries.length === 0) return;
+    const explodeDist = explodeAmount * 75;
+    for (const entry of ctx.explodedEntries) {
+      entry.group.position.set(
+        entry.basePos[0] + entry.dir[0] * explodeDist,
+        entry.basePos[1] + entry.dir[1] * explodeDist,
+        entry.basePos[2] + entry.dir[2] * explodeDist
+      );
+    }
+  }, [explodeAmount, isAnimatedBend]);
 
   // Camera preset buttons
   useEffect(() => {

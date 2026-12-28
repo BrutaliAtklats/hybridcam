@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import * as THREE from "three";
@@ -54,9 +54,21 @@ import {
   shiftGcodeXyOrigin,
 } from "./machineProfile";
 import { XyDatumSelector, ZZeroSelector } from "./XyDatumSelector";
-import { CncControlPanel } from "./CncControlPanel";
-import { WoodworkingWorkspace } from "./woodworking/WoodworkingWorkspace";
 import { WoodworkingHandoffRequest, WoodworkingImportTarget, WoodworkingSendPayload } from "./woodworking/woodworkingTypes";
+import {
+  applyWoodworkingFromParsedProject,
+  decodeSparseSculpt,
+  estimateRealisticMotionTimes,
+  serializeHcamProject,
+} from "./projectIo";
+import { ReliefWorkerClient } from "./reliefWorkerClient";
+
+const CncControlPanel = lazy(() =>
+  import("./CncControlPanel").then((m) => ({ default: m.CncControlPanel }))
+);
+const WoodworkingWorkspace = lazy(() =>
+  import("./woodworking/WoodworkingWorkspace").then((m) => ({ default: m.WoodworkingWorkspace }))
+);
 
 interface CamOpTemplate {
   id: string;
@@ -786,13 +798,17 @@ export default function App() {
     }
   }, [maxAllowedCarvingDepthMm, reliefSettings.maxZMm]);
 
+  // Debounce heavy CAD JSON serialization so sketch/3D dragging stays locked at 60 FPS
   useEffect(() => {
-    try {
-      localStorage.setItem("hybridcam.vectorShapes", JSON.stringify(vectorShapes));
-      localStorage.setItem("hybridcam.solidModels", JSON.stringify(solidModels));
-    } catch {
-      // ignore quota errors
-    }
+    const t = window.setTimeout(() => {
+      try {
+        localStorage.setItem("hybridcam.vectorShapes", JSON.stringify(vectorShapes));
+        localStorage.setItem("hybridcam.solidModels", JSON.stringify(solidModels));
+      } catch {
+        // ignore quota errors
+      }
+    }, 280);
+    return () => window.clearTimeout(t);
   }, [vectorShapes, solidModels]);
 
   const [customOpTemplates, setCustomOpTemplates] = useState<CamOpTemplate[]>(() =>
@@ -1227,9 +1243,15 @@ export default function App() {
   const viewGridW = isDraftingRelief ? 384 : gridW;
   const viewGridH = Math.max(64, Math.round((viewGridW * job.depthMm) / Math.max(1, job.widthMm)));
 
+  const pendingLoadedSculptRef = useRef<Float32Array | null>(null);
   const [sculptDelta, setSculptDelta] = useState<Float32Array>(() => new Float32Array(gridW * gridH));
   useEffect(() => {
-    setSculptDelta(new Float32Array(gridW * gridH));
+    if (pendingLoadedSculptRef.current && pendingLoadedSculptRef.current.length === gridW * gridH) {
+      setSculptDelta(pendingLoadedSculptRef.current);
+      pendingLoadedSculptRef.current = null;
+      return;
+    }
+    setSculptDelta((prev) => (prev.length === gridW * gridH ? prev : new Float32Array(gridW * gridH)));
   }, [gridW, gridH]);
 
   // Undo / Redo Stacks (for Picture Paint + 3D Sculpt)
@@ -1392,15 +1414,84 @@ export default function App() {
     return issues.length > 0 ? `Part exceeds CNC stock (${issues.join(", ")})` : "";
   }, [effectiveSolidModels, job.widthMm, job.depthMm, job.thicknessMm]);
 
+  // Offload multi-megapixel picture relief processing (640px..1536px Master 6K) to a dedicated Web Worker
+  const reliefWorkerRef = useRef<ReliefWorkerClient | null>(null);
+  const [workerPictureGrid, setWorkerPictureGrid] = useState<{
+    w: number;
+    h: number;
+    heights: Float32Array;
+  } | null>(null);
+
+  useEffect(() => {
+    const client = new ReliefWorkerClient((res) => {
+      setWorkerPictureGrid({
+        w: res.gridW,
+        h: res.gridH,
+        heights: res.heights,
+      });
+    });
+    reliefWorkerRef.current = client;
+    return () => {
+      client.dispose();
+      reliefWorkerRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (isModel3dView || !enablePictureMode) return;
+    // Only dispatch high-res settled grids (> 400px) when not actively painting 3D brush strokes
+    if (viewGridW <= 400 || sculpt3dActive || !reliefWorkerRef.current?.isAvailable) return;
+    const activeSculpt = viewGridW === gridW ? sculptDelta : undefined;
+    const effSettings: ReliefSettings =
+      reliefSettings.maxZMm === effectiveMaxZMm ? reliefSettings : { ...reliefSettings, maxZMm: effectiveMaxZMm };
+    reliefWorkerRef.current.request({
+      enablePictureMode: true,
+      layers,
+      gridW: viewGridW,
+      gridH: viewGridH,
+      settings: effSettings,
+      widthMm: job.widthMm,
+      depthMm: job.depthMm,
+      sculptDelta: activeSculpt,
+    });
+  }, [
+    isModel3dView,
+    enablePictureMode,
+    layers,
+    gridW,
+    viewGridW,
+    viewGridH,
+    reliefSettings,
+    effectiveMaxZMm,
+    job.widthMm,
+    job.depthMm,
+    sculptDelta,
+    sculpt3dActive,
+  ]);
+
   const reliefHeights = useMemo(() => {
     // Skip 409k-pixel heightfield & raycast sampling while actively modeling in Design 3D/Sketch mode!
     if (isModel3dView) return new Float32Array(0);
     const activeSculpt = viewGridW === gridW ? sculptDelta : undefined;
     const effSettings: ReliefSettings =
       reliefSettings.maxZMm === effectiveMaxZMm ? reliefSettings : { ...reliefSettings, maxZMm: effectiveMaxZMm };
-    const base = enablePictureMode
-      ? processReliefLayers(layers, viewGridW, viewGridH, effSettings, job.widthMm, job.depthMm, activeSculpt)
-      : new Float32Array(viewGridW * viewGridH);
+
+    let base: Float32Array;
+    if (!enablePictureMode) {
+      base = new Float32Array(viewGridW * viewGridH);
+    } else if (
+      viewGridW > 400 &&
+      !sculpt3dActive &&
+      reliefWorkerRef.current?.isAvailable &&
+      workerPictureGrid &&
+      workerPictureGrid.w === viewGridW &&
+      workerPictureGrid.h === viewGridH
+    ) {
+      // Clone worker buffer so downstream vector/CSG blending never mutates cached worker state
+      base = new Float32Array(workerPictureGrid.heights);
+    } else {
+      base = processReliefLayers(layers, viewGridW, viewGridH, effSettings, job.widthMm, job.depthMm, activeSculpt);
+    }
 
     if (enableVectorMode && resolvedVectorShapes.length > 0) {
       const vecGrid = rasterizeVectorShapesToGrid(resolvedVectorShapes, viewGridW, viewGridH, job.widthMm, job.depthMm, effectiveMaxZMm);
@@ -1425,7 +1516,7 @@ export default function App() {
     enablePictureMode,
     enableVectorMode,
     layers,
-    vectorShapes,
+    resolvedVectorShapes,
     solidCsgGeo,
     gridW,
     viewGridW,
@@ -1435,6 +1526,8 @@ export default function App() {
     job.widthMm,
     job.depthMm,
     sculptDelta,
+    sculpt3dActive,
+    workerPictureGrid,
   ]);
 
   const baseMask = useMemo(
@@ -1636,20 +1729,23 @@ export default function App() {
   }, [showAddTool, showTextBar]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem("hybridcam.job", JSON.stringify(job));
-      localStorage.setItem("hybridcam.reliefSettings", JSON.stringify(reliefSettings));
-      localStorage.setItem("hybridcam.placement", JSON.stringify(placement));
-      localStorage.setItem("hybridcam.shading", shading);
-      localStorage.setItem("hybridcam.previewMat", previewMatId);
-      localStorage.setItem("hybridcam.dialect", dialect);
-      localStorage.setItem("hybridcam.gcodeExt", gcodeExt);
-      localStorage.setItem("hybridcam.exportSafeZ", String(exportSafeZ));
-      localStorage.setItem("hybridcam.exportEmitM6", String(exportEmitM6));
-      localStorage.setItem("hybridcam.exportProgramName", exportProgramName);
-    } catch {
-      // ignore storage quota errors
-    }
+    const t = window.setTimeout(() => {
+      try {
+        localStorage.setItem("hybridcam.job", JSON.stringify(job));
+        localStorage.setItem("hybridcam.reliefSettings", JSON.stringify(reliefSettings));
+        localStorage.setItem("hybridcam.placement", JSON.stringify(placement));
+        localStorage.setItem("hybridcam.shading", shading);
+        localStorage.setItem("hybridcam.previewMat", previewMatId);
+        localStorage.setItem("hybridcam.dialect", dialect);
+        localStorage.setItem("hybridcam.gcodeExt", gcodeExt);
+        localStorage.setItem("hybridcam.exportSafeZ", String(exportSafeZ));
+        localStorage.setItem("hybridcam.exportEmitM6", String(exportEmitM6));
+        localStorage.setItem("hybridcam.exportProgramName", exportProgramName);
+      } catch {
+        // ignore storage quota errors
+      }
+    }, 240);
+    return () => window.clearTimeout(t);
   }, [job, reliefSettings, placement, shading, previewMatId, dialect, gcodeExt, exportSafeZ, exportEmitM6, exportProgramName]);
 
   const updateActiveOp = (patch: Partial<CamOperationItem>) => {
@@ -1858,14 +1954,49 @@ export default function App() {
     const topZ = job.zZero === "top" ? 0 : job.thicknessMm;
     const bottomZ = job.zZero === "top" ? -job.thicknessMm : 0;
     const tiltSlope = Math.tan(((reliefSettings.tiltDeg || 0) * Math.PI) / 180);
-    const physicalHeights = new Array<number>(reliefHeights.length);
+    // Guarantee an exact gridW × gridH relief heightfield even if user clicked Calculate from 3D Design mode or during a 384px draft slider drag!
+    let camHeights: Float32Array;
+    if (reliefHeights.length === gridW * gridH) {
+      camHeights = reliefHeights;
+    } else {
+      const effSettings: ReliefSettings =
+        reliefSettings.maxZMm === effectiveMaxZMm ? reliefSettings : { ...reliefSettings, maxZMm: effectiveMaxZMm };
+      camHeights = enablePictureMode
+        ? processReliefLayers(
+            layers,
+            gridW,
+            gridH,
+            effSettings,
+            job.widthMm,
+            job.depthMm,
+            sculptDelta.length === gridW * gridH ? sculptDelta : undefined
+          )
+        : new Float32Array(gridW * gridH);
+      if (enableVectorMode && resolvedVectorShapes.length > 0) {
+        const vecGrid = rasterizeVectorShapesToGrid(resolvedVectorShapes, gridW, gridH, job.widthMm, job.depthMm, effectiveMaxZMm);
+        if (vecGrid) {
+          const hasCarve = resolvedVectorShapes.some((s) => s.visible && s.role === "carve");
+          for (let i = 0; i < camHeights.length; i++) {
+            camHeights[i] = hasCarve ? Math.min(camHeights[i], vecGrid[i]) : Math.max(camHeights[i], vecGrid[i]);
+          }
+        }
+      }
+      if (solidCsgGeo) {
+        const solidGrid = sampleSolidToHeightfield(solidCsgGeo, gridW, gridH, job.widthMm, job.depthMm, effectiveMaxZMm);
+        for (let i = 0; i < camHeights.length; i++) {
+          camHeights[i] = Math.max(camHeights[i], solidGrid[i]);
+        }
+      }
+    }
+
+    const physicalHeights = new Array<number>(gridW * gridH);
     for (let y = 0; y < gridH; y++) {
       const rustY = gridH - 1 - y;
       for (let x = 0; x < gridW; x++) {
         const i = y * gridW + x;
         const xMm = ((x / Math.max(1, gridW - 1)) - 0.5) * job.widthMm;
         const rawZ =
-          topZ + reliefSettings.baseHeightMm - effectiveMaxZMm + reliefHeights[i] * effectiveMaxZMm + xMm * tiltSlope;
+          topZ + reliefSettings.baseHeightMm - effectiveMaxZMm + (camHeights[i] || 0) * effectiveMaxZMm + xMm * tiltSlope;
         physicalHeights[rustY * gridW + x] = Math.max(bottomZ, Math.min(topZ, rawZ));
       }
     }
@@ -2161,16 +2292,35 @@ export default function App() {
         };
       } else {
       try {
+        const isCustomBit = customTools.some((ct) => ct.number === op.toolNumber);
+        const customToolPayload = isCustomBit
+          ? {
+              name: effTool.name,
+              category: effTool.category,
+              diameter_mm: effTool.diameterMm,
+              rpm: effTool.rpm,
+              feed_mm_min: effTool.feedMmMin,
+              plunge_mm_min: effTool.plungeMmMin,
+              stepdown_mm: effTool.stepdownMm,
+              stepover_fraction: effTool.stepoverPct / 100,
+            }
+          : null;
         const res = await invoke<{ toolpath: RustToolpath }>("compute_operation_ipc", {
           req: {
             strategy: op.strategy,
             material: job.material,
             tool_number: op.toolNumber,
+            custom_tool: customToolPayload,
             rpm_override: op.overrides.rpm ?? null,
             feed_override: op.overrides.feedMmMin ?? null,
+            plunge_override: op.overrides.plungeMmMin ?? null,
             stepdown_override: op.overrides.stepdownMm ?? null,
             stepover_fraction_override:
               op.overrides.stepoverPct !== undefined ? op.overrides.stepoverPct / 100 : null,
+            tabs_enabled: Boolean(op.tabsEnabled),
+            tab_count: op.tabCount ?? 4,
+            tab_length_mm: op.tabWidthMm ?? 6.0,
+            tab_height_mm: op.tabHeightMm ?? 2.5,
             width_mm: job.widthMm,
             depth_mm: job.depthMm,
             thickness_mm: job.thicknessMm,
@@ -2179,7 +2329,7 @@ export default function App() {
             relief_w: gridW,
             relief_h: gridH,
             relief_heights_mm: physicalHeights,
-            raw_luma: Array.from(reliefHeights),
+            raw_luma: Array.from(camHeights),
             max_cut_depth_mm: op.maxCutDepthMm,
             stock_to_leave_mm: op.stockToLeaveMm,
             carve_bounds_mm: [pictureBounds.minX, pictureBounds.minY, pictureBounds.maxX, pictureBounds.maxY],
@@ -2195,7 +2345,7 @@ export default function App() {
         }));
       } catch {
         // Fallback for non-Tauri browser preview
-        rawPts = generatePreviewToolpath(job, op.strategy, effTool, reliefHeights, gridW, gridH, reliefSettings.maxZMm);
+        rawPts = generatePreviewToolpath(job, op.strategy, effTool, camHeights, gridW, gridH, reliefSettings.maxZMm);
       }
       }
 
@@ -2230,7 +2380,15 @@ export default function App() {
         finalPts = ramped;
       }
 
-      if (op.tabsEnabled && (op.strategy === "Contour2D" || op.strategy === "Pocket2D" || op.strategy === "Adaptive2D") && finalPts.length > 4) {
+      // Contour2D holding tabs are already generated as exact-width flat bridges in Rust when rustTp succeeded;
+      // only run JS fallback tab insertion for browser preview or Pocket2D/Adaptive2D.
+      const needsJsTabs =
+        Boolean(op.tabsEnabled) &&
+        !(rustTp && op.strategy === "Contour2D") &&
+        (op.strategy === "Contour2D" || op.strategy === "Pocket2D" || op.strategy === "Adaptive2D") &&
+        finalPts.length > 4;
+
+      if (needsJsTabs) {
         const tabCount = Math.max(1, op.tabCount ?? 4);
         const tabHeight = Math.max(0.5, op.tabHeightMm ?? 2.5);
         let minZ = Infinity;
@@ -2302,37 +2460,38 @@ export default function App() {
         }
       }
 
-      // Compute per-op cut/rapid time & Z-bounds
-      let cutDist = 0;
-      let rapidDist = 0;
-      let zMin = Infinity;
-      let zMax = -Infinity;
-      for (let i = 0; i < finalPts.length; i++) {
-        const p = finalPts[i];
-        if (p.z < zMin) zMin = p.z;
-        if (p.z > zMax) zMax = p.z;
-        if (i > 0) {
-          const d = Math.hypot(p.x - finalPts[i - 1].x, p.y - finalPts[i - 1].y, p.z - finalPts[i - 1].z);
-          if (p.rapid) rapidDist += d;
-          else cutDist += d;
-        }
-      }
-      const cutTimeSec = (cutDist / Math.max(100, effTool.feedMmMin)) * 60;
-      const rapidTimeSec = (rapidDist / 4500) * 60;
+      // Acceleration-aware realistic CNC cycle-time & Z-bounds estimation
+      const motionStats = estimateRealisticMotionTimes(
+        finalPts,
+        effTool.feedMmMin,
+        effTool.plungeMmMin,
+        machineProfile.maxRapidMmMin
+      );
+      const cutTimeSec = motionStats.cutTimeSec;
+      const rapidTimeSec = motionStats.rapidTimeSec;
+      const zMin = motionStats.zMinMm;
+      const zMax = motionStats.zMaxMm;
 
-      if (rustTp && finalPts.length > 1 && (startDepthShift > 0.01 || op.rampEnabled || op.tabsEnabled || op.restFromOpId)) {
+      if (rustTp && finalPts.length > 1 && (startDepthShift > 0.01 || op.rampEnabled || needsJsTabs || op.restFromOpId)) {
         const segs: RustToolpathSegment[] = [];
+        const safePlunge = Math.max(30, effTool.plungeMmMin || effTool.feedMmMin * 0.32);
         for (let i = 1; i < finalPts.length; i++) {
           const a = finalPts[i - 1];
           const b = finalPts[i];
+          const isPlunge = !b.rapid && Math.hypot(b.x - a.x, b.y - a.y) < 0.05 && b.z < a.z - 0.01;
           segs.push({
             kind: b.rapid ? "Rapid" : "Linear",
             start: { x: a.x, y: a.y, z: a.z },
             end: { x: b.x, y: b.y, z: b.z },
-            feed_mm_min: b.rapid ? 4500 : effTool.feedMmMin,
+            feed_mm_min: b.rapid ? machineProfile.maxRapidMmMin : isPlunge ? safePlunge : effTool.feedMmMin,
           });
         }
-        rustTp = { ...rustTp, segments: segs, estimated_time_sec: cutTimeSec + rapidTimeSec };
+        rustTp = {
+          ...rustTp,
+          segments: segs,
+          total_cut_distance_mm: motionStats.cutDistMm,
+          estimated_time_sec: cutTimeSec + rapidTimeSec,
+        };
       }
 
       updatedOps.push({
@@ -2341,8 +2500,8 @@ export default function App() {
         previewPts: finalPts,
         cutTimeSec,
         rapidTimeSec,
-        zMinMm: Number.isFinite(zMin) ? zMin : 0,
-        zMaxMm: Number.isFinite(zMax) ? zMax : 0,
+        zMinMm: zMin,
+        zMaxMm: zMax,
       });
       doneCount += 1;
       setCalcProgress(Math.round(10 + (doneCount / enabledCount) * 60));
@@ -2352,10 +2511,28 @@ export default function App() {
     setCalcLabel("Simulating carved stock...");
     setCalcProgress(78);
 
-    // Run Rust DexelStock Simulation
+    // Run Rust DexelStock Simulation (including custom user tool definitions!)
     const simItems = updatedOps
       .filter((o) => o.enabled && o.rustToolpath)
-      .map((o) => ({ toolpath: o.rustToolpath!, tool_number: o.toolNumber }));
+      .map((o) => {
+        const ct = customTools.find((t) => t.number === o.toolNumber);
+        return {
+          toolpath: o.rustToolpath!,
+          tool_number: o.toolNumber,
+          custom_tool: ct
+            ? {
+                name: ct.name,
+                category: ct.category,
+                diameter_mm: ct.diameterMm,
+                rpm: ct.rpm,
+                feed_mm_min: ct.feedMmMin,
+                plunge_mm_min: ct.plungeMmMin,
+                stepdown_mm: ct.stepdownMm,
+                stepover_fraction: ct.stepoverPct / 100,
+              }
+            : null,
+        };
+      });
 
     if (simItems.length > 0) {
       try {
@@ -2423,6 +2600,7 @@ export default function App() {
         programName: exportProgramName || job.name,
         safeZMm: exportSafeZ,
         emitM6: exportEmitM6,
+        units: job.units,
       })
         .then((txt) => {
           if (!cancelled) setGcodeText(finalize(txt, true));
@@ -3937,24 +4115,32 @@ export default function App() {
   };
 
   const handleSaveProject = async () => {
-    const payload = {
-      version: 2,
+    const json = serializeHcamProject({
       job,
       reliefSettings,
-      layers: layers.map((l) => ({
-        ...l,
-        source: { ...l.source, data: Array.from(l.source.data) },
-      })),
-      operations: operations.map((o) => ({ ...o, rustToolpath: undefined, previewPts: [] })),
+      layers,
+      sculptDelta,
+      sculptGridW: gridW,
+      sculptGridH: gridH,
+      operations,
       customTools,
       cutProfiles,
+      customPosts,
+      customOpTemplates,
       vectorShapes,
       solidModels,
       constructionPlanes,
       userParams,
       exportSettings: { dialect, gcodeExt, exportSafeZ, exportEmitM6, exportProgramName },
-    };
-    const json = JSON.stringify(payload);
+      workspaceState: {
+        designMode,
+        enablePictureMode,
+        enableVectorMode,
+        enable3dModelMode,
+        viewportSource,
+        step,
+      },
+    });
     const bytes = Array.from(new TextEncoder().encode(json));
     try {
       const saved = await invoke<string | null>("save_file_dialog_ipc", {
@@ -3980,7 +4166,16 @@ export default function App() {
     try {
       const text = await file.text();
       const parsed = JSON.parse(text);
-      if (parsed.job) setJob(parsed.job);
+      const nextJob: JobConfig = parsed.job ?? job;
+      const nextRelief: ReliefSettings = parsed.reliefSettings ?? reliefSettings;
+      if (parsed.job) {
+        setJob(parsed.job);
+        setMachineBed({
+          widthMm: parsed.job.widthMm,
+          depthMm: parsed.job.depthMm,
+          thicknessMm: parsed.job.thicknessMm,
+        });
+      }
       if (parsed.reliefSettings) setReliefSettings(parsed.reliefSettings);
       if (Array.isArray(parsed.layers) && parsed.layers.length > 0) {
         const restored = parsed.layers.map((l: PictureLayer & { source: { data: number[] } }) => ({
@@ -3990,12 +4185,22 @@ export default function App() {
         setLayers(restored);
         setActiveLayerId(restored[0].id);
       }
+      // Restore 3D clay sculpting strokes across resolution/aspect changes
+      const targetW = nextRelief.resolution || gridW;
+      const targetH = Math.max(64, Math.round((targetW * nextJob.depthMm) / Math.max(1, nextJob.widthMm)));
+      const restoredSculpt = decodeSparseSculpt(parsed.sculptSparse, targetW, targetH);
+      pendingLoadedSculptRef.current = restoredSculpt;
+      if (targetW === gridW && targetH === gridH) {
+        setSculptDelta(restoredSculpt);
+      }
       if (Array.isArray(parsed.operations) && parsed.operations.length > 0) {
         setOperations(parsed.operations);
         setActiveOpId(parsed.operations[0].id);
       }
       if (Array.isArray(parsed.customTools)) setCustomTools(parsed.customTools);
       if (Array.isArray(parsed.cutProfiles) && parsed.cutProfiles.length > 0) setCutProfiles(parsed.cutProfiles);
+      if (Array.isArray(parsed.customPosts)) setCustomPosts(parsed.customPosts);
+      if (Array.isArray(parsed.customOpTemplates)) setCustomOpTemplates(parsed.customOpTemplates);
       if (Array.isArray(parsed.vectorShapes)) {
         setVectorShapes(parsed.vectorShapes);
         setActiveVectorId(parsed.vectorShapes[0]?.id ?? "");
@@ -4017,6 +4222,27 @@ export default function App() {
         if (typeof parsed.exportSettings.exportEmitM6 === "boolean") setExportEmitM6(parsed.exportSettings.exportEmitM6);
         if (parsed.exportSettings.exportProgramName) setExportProgramName(parsed.exportSettings.exportProgramName);
       }
+      if (parsed.workspaceState) {
+        const ws = parsed.workspaceState;
+        if (typeof ws.enablePictureMode === "boolean") setEnablePictureMode(ws.enablePictureMode);
+        if (typeof ws.enableVectorMode === "boolean") setEnableVectorMode(ws.enableVectorMode);
+        if (typeof ws.enable3dModelMode === "boolean") setEnable3dModelMode(ws.enable3dModelMode);
+        if (ws.designMode === "picture" || ws.designMode === "vector" || ws.designMode === "model3d") {
+          setDesignMode(ws.designMode);
+        }
+        if (
+          ws.step === "layout" ||
+          ws.step === "woodworking" ||
+          ws.step === "relief" ||
+          ws.step === "ops" ||
+          ws.step === "simulate" ||
+          ws.step === "export" ||
+          ws.step === "run"
+        ) {
+          setStep(ws.step);
+        }
+      }
+      applyWoodworkingFromParsedProject(parsed);
       setCarvedStock(null);
       setViewportSource("relief");
       setLastSavedMsg(`Loaded: ${file.name}`);
@@ -4173,6 +4399,7 @@ export default function App() {
             programName: `${exportProgramName || job.name}_Op${i + 1}_T${op.toolNumber}`,
             safeZMm: exportSafeZ,
             emitM6: exportEmitM6,
+            units: job.units,
           });
           fromRust = true;
         } catch {
@@ -8369,25 +8596,29 @@ export default function App() {
           )}
 
           {step === "run" && (
-            <CncControlPanel
-              gcodeText={gcodeText}
-              defaultRpm={activeTool.rpm}
-              onStatusMsg={setLastSavedMsg}
-              onLiveWpos={(wpos, connected) => {
-                const ctx = sceneObjectsRef.current;
-                if (!ctx) return;
-                if (connected) {
-                  const [ox, oy] = getXyOriginOffsetMm(job);
-                  const topZ = job.zZero === "top" ? 0 : job.thicknessMm;
-                  ctx.toolCone.visible = true;
-                  ctx.toolCone.position.set(wpos[0] - ox, wpos[1] - oy, topZ + wpos[2] + 9);
-                  needsRenderRef.current = true;
-                } else if (ctx.toolCone.visible) {
-                  ctx.toolCone.visible = false;
-                  needsRenderRef.current = true;
-                }
-              }}
-            />
+            <Suspense fallback={<div style={{ padding: 14, fontSize: 12, color: "#94a3b8" }}>Loading CNC controller...</div>}>
+              <CncControlPanel
+                gcodeText={gcodeText}
+                defaultRpm={activeTool.rpm}
+                safeZMm={exportSafeZ}
+                units={job.units}
+                onStatusMsg={setLastSavedMsg}
+                onLiveWpos={(wpos, connected) => {
+                  const ctx = sceneObjectsRef.current;
+                  if (!ctx) return;
+                  if (connected) {
+                    const [ox, oy] = getXyOriginOffsetMm(job);
+                    const topZ = job.zZero === "top" ? 0 : job.thicknessMm;
+                    ctx.toolCone.visible = true;
+                    ctx.toolCone.position.set(wpos[0] - ox, wpos[1] - oy, topZ + wpos[2] + 9);
+                    needsRenderRef.current = true;
+                  } else if (ctx.toolCone.visible) {
+                    ctx.toolCone.visible = false;
+                    needsRenderRef.current = true;
+                  }
+                }}
+              />
+            </Suspense>
           )}
         </aside>
 
@@ -8414,33 +8645,35 @@ export default function App() {
         <div style={{ position: "relative", width: "100%", height: "100%", overflow: "hidden" }}>
           {step === "woodworking" && (
             <div style={{ position: "absolute", inset: 0, zIndex: 35, background: "var(--hc-bg, #0d1015)", overflow: "hidden" }}>
-              <WoodworkingWorkspace
-                job={job}
-                vectorShapes={resolvedVectorShapes}
-                solidModels={solidModels}
-                handoff={woodworkingHandoff}
-                onImportShapes={(imported) => {
-                  pushCadUndo();
-                  setVectorShapes((prev) => [...prev, ...imported]);
-                  setLastSavedMsg(`Imported ${imported.length} inlay vector(s)`);
-                }}
-                onSendPayload={handleWoodworkingPayload}
-                onApplyFeedsToOps={(feeds) => {
-                  setOperations((prev) =>
-                    prev.map((op) => ({
-                      ...op,
-                      overrides: {
-                        ...op.overrides,
-                        feedMmMin: feeds.feedMmMin,
-                        plungeMmMin: feeds.plungeMmMin,
-                        rpm: feeds.rpm,
-                        stepdownMm: feeds.stepdownMm,
-                      },
-                    }))
-                  );
-                  setLastSavedMsg(`Applied Feeds & Speeds: ${feeds.label}`);
-                }}
-              />
+              <Suspense fallback={<div style={{ padding: 24, fontSize: 13, color: "#94a3b8" }}>Loading Woodworking Workbench...</div>}>
+                <WoodworkingWorkspace
+                  job={job}
+                  vectorShapes={resolvedVectorShapes}
+                  solidModels={solidModels}
+                  handoff={woodworkingHandoff}
+                  onImportShapes={(imported) => {
+                    pushCadUndo();
+                    setVectorShapes((prev) => [...prev, ...imported]);
+                    setLastSavedMsg(`Imported ${imported.length} inlay vector(s)`);
+                  }}
+                  onSendPayload={handleWoodworkingPayload}
+                  onApplyFeedsToOps={(feeds) => {
+                    setOperations((prev) =>
+                      prev.map((op) => ({
+                        ...op,
+                        overrides: {
+                          ...op.overrides,
+                          feedMmMin: feeds.feedMmMin,
+                          plungeMmMin: feeds.plungeMmMin,
+                          rpm: feeds.rpm,
+                          stepdownMm: feeds.stepdownMm,
+                        },
+                      }))
+                    );
+                    setLastSavedMsg(`Applied Feeds & Speeds: ${feeds.label}`);
+                  }}
+                />
+              </Suspense>
             </div>
           )}
           {step === "layout" && designMode === "picture" && (

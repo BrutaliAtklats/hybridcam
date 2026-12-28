@@ -8,6 +8,7 @@ import {
   WizardConfig,
   WizardKind,
 } from "./wizardsEngine";
+import { usePersistedWoodworkingState } from "./woodworkingStorage";
 import { WoodworkingSendPayload } from "./woodworkingTypes";
 
 interface WoodworkingWizardsPageProps {
@@ -31,14 +32,14 @@ const WIZARD_CARDS: Array<{ id: WizardKind; title: string; subtitle: string; bad
 ];
 
 export const WoodworkingWizardsPage: React.FC<WoodworkingWizardsPageProps> = ({ job, onSendPayload }) => {
-  const [cfg, setCfg] = useState<WizardConfig>(() => ({
+  const [cfg, setCfg] = usePersistedWoodworkingState<WizardConfig>("wizards.cfg", () => ({
     ...DEFAULT_WIZARD_CONFIG,
     surfWidthMm: Math.max(150, job.widthMm),
     surfDepthMm: Math.max(150, job.depthMm),
   }));
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [boardFace, setBoardFace] = useState<"top" | "back">("top");
+  const [boardFace, setBoardFace] = usePersistedWoodworkingState<"top" | "back">("wizards.boardFace", "top");
   const dragRef = useRef<{ sx: number; sy: number; px: number; py: number } | null>(null);
 
   const patch = (p: Partial<WizardConfig>) => setCfg((c) => ({ ...c, ...p }));
